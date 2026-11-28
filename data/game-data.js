@@ -9,13 +9,14 @@
 
 window.DLB_GAME = {
   patch: {
-    name: 'Minor Update 11-26-2026',
-    date: '2026-11-26',
-    checked: '2026-11-27',
+    name: 'Minor Update 11-27-2026',
+    date: '2026-11-27',
+    checked: '2026-11-28',
     mapBuild: '26472578',
   },
 
   changelog: [
+    { date: '2026-11-28', note: 'Nov 27 patch (Minor Update 11-27-2026, Steam post): 10 lines, all Apollo and Baba ability tuning. No timings, spawns, objectives or map changes; the installed dl_midtown.vpk is unchanged since Nov 23. Nothing on the board changed.' },
     { date: '2026-11-27', note: 'Box timers and heavy crates now come from the game files (entity list + GenericData spawn groups): 78 heavy crates (was 74), and about 80 boxes had the wrong first spawn or respawn from the wiki place rules. Urn sites confirmed in the entity list.' },
     { date: '2026-11-27', note: 'Soul Urn: two sites by the side-lane bridges (June 30, 2026 rework). It spawns at one and is delivered to the other; the 4 older comeback pickup spots are gone. 250 souls + 70/min, walks off on its own after 3:00, decays from 45 s after pickup (deadlock.wiki/Soul_Urn).' },
     { date: '2026-11-27', note: 'Hero death timers: respawn curve 8 s to 5:00, 38 s at 20:00, 70 s at 30:00, 85 s at 40:00, cap 90 s, +10 s to troopers/objectives (deadlock.wiki/Death). Rejuvenator gives 3 revive tokens for 180 s.' },
