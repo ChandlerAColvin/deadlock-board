@@ -141,14 +141,18 @@
         const b = api.bgImage();
         el('image', { href: b.src, x: b.x || 0, y: b.y || 0, width: (b.scale || 1) * 1000, height: (b.scale || 1) * 1000, opacity: b.opacity ?? 0.5, preserveAspectRatio: 'none', transform: flip ? 'rotate(180 500 500)' : '' }, L.bg);
       }
-      // City plan drawn from the game's navigation mesh (tools/render_map.py): streets, buildings and roofs at true
-      // scale. It lines up with the markers exactly (same world-to-map scale), and flips with the board.
+      // City plan from the game's files (tools/render_map.py): minimap building outlines, indoor areas, doorways, the
+      // steam room. It lines up with the markers exactly (same world-to-map scale), and flips with the board.
       // Vector shapes (data/city-plan.js), so borders stay sharp at any zoom.
       const P = window.DLB_PLAN;
       if (P) {
         const plan = el('g', { class: 'cityplan', transform: flip ? 'rotate(180 500 500)' : '' }, L.bg);
-        for (const name of ['ground', 'tunnels', 'indoor', 'walls', 'roofs', 'doors']) {
-          if (P.layers[name]) el('path', { d: P.layers[name], class: 'cp-' + name, 'fill-rule': 'evenodd' }, plan);
+        if (!defs.querySelector('#cp-glow')) defs.insertAdjacentHTML('beforeend', '<filter id="cp-glow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="4"/></filter>');
+        for (const name of ['ground', 'tunnels', 'indoor', 'steam', 'walls', 'roofs', 'doors']) {
+          if (!P.layers[name]) continue;
+          // The steam room (hides you and muffles sound) gets a soft purple glow under its light purple floor.
+          if (name === 'steam') el('path', { d: P.layers[name], class: 'cp-steam-glow', filter: 'url(#cp-glow)', 'fill-rule': 'evenodd' }, plan);
+          el('path', { d: P.layers[name], class: 'cp-' + name, 'fill-rule': 'evenodd' }, plan);
         }
       }
       // Soft colour washes so districts read at a glance (park green, docks water, team bases).
