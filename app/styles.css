@@ -6,6 +6,7 @@
 }
 * { box-sizing: border-box; min-width: 0; }
 html, body { height: 100%; margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 var(--ui); overflow: hidden; }
+html { color-scheme: dark; scrollbar-color: #2b3a48 transparent; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 :focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
@@ -14,7 +15,9 @@ small { color: var(--mu); font-weight: 400; }
 
 .top { height: 48px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 14px; background: #0c1219; border-bottom: 1px solid var(--ln); }
 .brand { display: flex; align-items: center; gap: 10px; }
-.brand b { font: 700 20px/1 var(--disp); letter-spacing: .02em; }
+.brand b { font: 700 20px/1 var(--disp); letter-spacing: .02em; cursor: pointer; }
+.about-head { display: flex; gap: 14px; align-items: center; margin-bottom: 10px; }
+.about-head img { border-radius: 14px; flex: none; }
 .badge { font-size: 12px; color: var(--mu); border: 1px solid var(--ln); border-radius: 99px; padding: 2px 9px; white-space: nowrap; }
 .tools { display: flex; gap: 6px; flex-wrap: wrap; }
 .tb { background: var(--pn2); border: 1px solid var(--ln); border-radius: 9px; padding: 6px 12px; min-height: 34px; font-weight: 600; }
@@ -127,7 +130,9 @@ svg.box-glow .mk.k-crate use, svg.box-glow .mk.k-heavy_crate use, svg.box-glow .
 .nu-p { font-size: 13px; margin: 0 0 6px; }
 
 /* floating Next Up window */
-body.pip { overflow-y: auto; background: #070b0f; padding: 0; }
+body.pip { overflow: hidden; background: #070b0f; padding: 0; }
+#pWrap { width: 300px; transform-origin: 0 0; }
+#pWrap.compact .nu-then, #pWrap.compact .nu-then-h, #pWrap.compact .nu-head small, #pWrap.compact .nu-at, #pWrap.compact .pip-detail { display: none; }
 .pip-bar { display: flex; align-items: center; gap: 4px; padding: 6px 8px 0; }
 .pip-bar b { flex: 1; font: 700 22px/1 var(--disp); font-variant-numeric: tabular-nums; }
 .pip-bar b.running { color: var(--acc); }
@@ -308,6 +313,9 @@ body.mkdrag aside.side.over { outline-color: var(--acc); background: #0e1c22; }
 .cp-walls { fill: #2b3947; stroke: #52677c; stroke-width: .8; }
 /* Indoors is warm, outdoors stays the cool ground tone; entrances are a soft sand line across each way in. */
 .cp-indoor { fill: #332b21; stroke: none; }
+.cp-cover { fill: #3b4c5d; stroke: #71889e; stroke-width: .5; }
+.cp-bridges { fill: #7fd4f0; fill-opacity: .09; stroke: #a6e4f7; stroke-opacity: .75; stroke-width: .9; stroke-dasharray: 2.2 1.4; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+body.no-bridges .cp-bridges, body.no-cover .cp-cover { display: none; }
 .cityplan path.cp-doors { fill: none; stroke: #e8bf7e; stroke-width: 2px; stroke-opacity: .78; stroke-linecap: round; stroke-linejoin: round; }
 body.no-indoor .cp-indoor, body.no-doors .cp-doors { display: none; }
 /* The purple steam room: it hides you and muffles sound. A light purple floor with a soft glow around it. */
@@ -392,3 +400,8 @@ body.scn-play .toasts { left: auto; right: 12px; top: auto; bottom: 62px; }
 .scn-pane .sc-stepnote b { color: var(--amber); margin-right: 4px; }
 .scn-pane .sc-stepnote.on { border-color: var(--amber); color: var(--ink); background: #1a1408; }
 .scn-pane .rt-chip[disabled] { opacity: .35; }
+/* Desktop app: the 3D city build chip (bottom left of the map) */
+.citychip { position: absolute; left: 12px; bottom: 12px; z-index: 3; display: flex; align-items: center; gap: 8px; max-width: calc(100% - 260px); background: #0a1016f0; border: 1px solid #2f7f99; color: var(--ink); padding: 6px 8px 6px 12px; border-radius: 12px; font-size: 13px; box-shadow: 0 6px 18px #0008; overflow: hidden; }
+.citychip[hidden] { display: none; }
+.citychip i { position: absolute; left: 0; bottom: 0; height: 3px; width: var(--p); background: #6fdcff; transition: width .4s; }
+.citychip button { min-height: 28px; border-radius: 8px; border: 1px solid var(--ln); background: var(--pn2); font-weight: 700; padding: 0 10px; }

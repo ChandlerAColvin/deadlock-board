@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Holoboard icon: an original drawing. A tactical board tilted into a hologram, a grid of streets, two pieces and
+       the light column that projects it. Source for assets/holoboard-*.png and holoboard.ico (tools/make_icons.js). -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0f1a24"/>
+      <stop offset="1" stop-color="#070b10"/>
+    </linearGradient>
+    <linearGradient id="board" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4fe3ff" stop-opacity=".30"/>
+      <stop offset="1" stop-color="#4fe3ff" stop-opacity=".08"/>
+    </linearGradient>
+    <linearGradient id="beam" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4fe3ff" stop-opacity="0"/>
+      <stop offset="1" stop-color="#4fe3ff" stop-opacity=".55"/>
+    </linearGradient>
+    <clipPath id="tile"><path d="M256 236 L442 330 L256 424 L70 330 Z"/></clipPath>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" rx="104" fill="url(#bg)"/>
+  <rect x="16" y="16" width="480" height="480" rx="104" fill="none" stroke="#4fe3ff" stroke-opacity=".35" stroke-width="6"/>
+  <!-- light column from the board -->
+  <path d="M206 96 L306 96 L356 330 L156 330 Z" fill="url(#beam)" opacity=".55"/>
+  <!-- the board, tilted -->
+  <path d="M256 236 L442 330 L256 424 L70 330 Z" fill="url(#board)" stroke="#4fe3ff" stroke-width="12" stroke-linejoin="round"/>
+  <g clip-path="url(#tile)" stroke="#4fe3ff" stroke-width="7" stroke-opacity=".75">
+    <path d="M163 283 L349 377 M209 259 L395 353 M117 306 L303 400"/>
+    <path d="M349 283 L163 377 M303 259 L117 353 M395 306 L209 400"/>
+  </g>
+  <!-- two pieces: yours (amber) and theirs (blue) -->
+  <circle cx="214" cy="336" r="26" fill="#f0a63c" stroke="#070b10" stroke-width="8"/>
+  <circle cx="306" cy="300" r="26" fill="#5b93f0" stroke="#070b10" stroke-width="8"/>
+  <!-- the projected point above -->
+  <path d="M256 92 L292 150 L256 208 L220 150 Z" fill="#4fe3ff" stroke="#070b10" stroke-width="8" stroke-linejoin="round"/>
+</svg>

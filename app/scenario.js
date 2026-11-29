@@ -178,7 +178,7 @@
   function cleanScenario(x) {
     if (!isObj(x)) throw new Error('not a scenario');
     if (x.format === FORMAT && isObj(x.scenario)) x = x.scenario;
-    if (num(x.v, 0, 1e6, 0) > VERSION) throw new Error('made by a newer Holoboard: update to open it');
+    if (num(x.v, 0, 1e6, 0) > VERSION) throw new Error('made by a newer Macro Lab: update to open it');
     const steps = Array.isArray(x.steps) ? x.steps.slice(0, MAX.steps) : [];
     return {
       v: VERSION,

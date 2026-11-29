@@ -311,13 +311,19 @@
 
   // ---------- floating Next Up window: stays on top of other windows (Chrome's Document Picture-in-Picture) ----------
   const PIP = { win: null, html: '', detail: null };
-  const pipSupported = () => 'documentPictureInPicture' in window;
+  const PIP_W = 300;                              // the card's natural width; the window scales it to fit
+  const pipSupported = () => 'documentPictureInPicture' in window || !!DESK;
   async function openPip(auto) {
     if (PIP.win) return;
     if (!pipSupported()) { if (!auto) toast('The floating window needs Chrome 116 or newer'); return; }
     let w;
     try {
-      w = await window.documentPictureInPicture.requestWindow({ width: 300, height: 340 });
+      // Electron lists Document Picture-in-Picture but can't open one, so the app always uses its own window.
+      if ('documentPictureInPicture' in window && !DESK) w = await window.documentPictureInPicture.requestWindow({ width: 300, height: 340 });
+      else {                                        // the desktop app: a small always-on-top window of its own
+        w = window.open('about:blank', 'holoNextUp', 'popup,width=300,height=360');
+        if (!w) throw new Error('blocked');
+      }
     } catch (e) {
       if (!auto) toast('Could not open the floating window', e.message);
       return;
@@ -326,7 +332,7 @@
     PIP.html = '';
     PIP.detail = null;
     const d = w.document;
-    d.title = 'Next Up · Deadlock Board';
+    d.title = 'Next Up · Macro Lab';
     for (const st of document.querySelectorAll('style')) d.head.appendChild(st.cloneNode(true));
     for (const l of document.querySelectorAll('link[rel=stylesheet]')) {
       const n = d.createElement('link');
@@ -336,8 +342,26 @@
     }
     d.body.className = 'pip';
     d.body.innerHTML = `<svg width="0" height="0" style="position:absolute" aria-hidden="true">${$('#map defs').outerHTML}</svg>
-      <div class="pip-bar"><b id="pClock">0:00</b><button id="pPlay">Start</button><button id="pBack" title="Back 1 s">−1</button><button id="pFwd" title="Forward 1 s">+1</button></div>
-      <div id="pNext" class="nextup pip-card"></div><div id="pDetail" class="pip-detail" hidden></div>`;
+      <div id="pWrap"><div class="pip-bar"><b id="pClock">0:00</b><button id="pPlay">Start</button><button id="pBack" title="Back 1 s">−1</button><button id="pFwd" title="Forward 1 s">+1</button></div>
+      <div id="pNext" class="nextup pip-card"></div><div id="pDetail" class="pip-detail" hidden></div></div>`;
+    // Everything scales with the window: drag it as small as you like and the whole card stays readable on it.
+    const wrap = d.getElementById('pWrap');
+    // Very small windows drop the "Then" list, so the next objective and its time stay big enough to read.
+    const fit = () => {
+      const W = w.innerWidth, H = w.innerHeight;
+      wrap.classList.remove('compact');
+      let k = Math.min(2.5, W / PIP_W, H / (wrap.offsetHeight || 1));
+      if (k < 0.62) {                             // only when it's the height that's short: then dropping the list helps
+        wrap.classList.add('compact');
+        const kc = Math.min(2.5, W / PIP_W, H / (wrap.offsetHeight || 1));
+        if (kc > k * 1.15) k = kc; else wrap.classList.remove('compact');
+      }
+      k = Math.max(0.2, k);
+      wrap.style.transform = `translate(${Math.max(0, (W - PIP_W * k) / 2).toFixed(1)}px, 0) scale(${k.toFixed(4)})`;
+    };
+    w.addEventListener('resize', fit);
+    try { new w.ResizeObserver(fit).observe(wrap); } catch (e) { /* older browser: resize only */ }
+    fit();
     d.getElementById('pPlay').onclick = () => { if (S.clock.running) pause(); else start(); tick(true); };
     d.getElementById('pBack').onclick = () => seek(clockT() - 1);
     d.getElementById('pFwd').onclick = () => seek(clockT() + 1);
@@ -1325,7 +1349,7 @@
   let installPrompt = null;
   window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; });
   function openShare() {
-    const msg = 'Deadlock Board: match timer and tactics map (camp timers, box routes, lane states). Works in Chrome or Edge: ' + PUBLIC_URL;
+    const msg = 'Macro Lab: decision trainer and tactics map for Deadlock (spawn timers, lanes, scenarios, box routes). Works in Chrome or Edge: ' + PUBLIC_URL;
     const d = dlgShell('#dlgShare', 'Share with friends', `
       <p>Send your friends this link. It opens straight in Chrome or Edge, nothing to download.</p>
       <div class="sharebox"><input id="shUrl" readonly value="${esc(PUBLIC_URL)}"><button class="btn primary" id="shCopy">Copy link</button></div>
@@ -1339,7 +1363,7 @@
     d.querySelector('#shCopy').onclick = () => copy(PUBLIC_URL, 'Link');
     d.querySelector('#shMsg').onclick = () => copy(msg, 'Message');
     const nat = d.querySelector('#shNative');
-    if (nat) nat.onclick = () => navigator.share({ title: 'Deadlock Board', text: msg, url: PUBLIC_URL }).catch(() => {});
+    if (nat) nat.onclick = () => navigator.share({ title: 'Macro Lab', text: msg, url: PUBLIC_URL }).catch(() => {});
     const ins = d.querySelector('#shInstall');
     if (ins) ins.onclick = async () => { installPrompt.prompt(); await installPrompt.userChoice; installPrompt = null; d.close(); };
   }
@@ -1378,6 +1402,8 @@
       <h3>Data</h3>
       <p class="muted">Patch: ${esc(S.game.patch.name)} · map build ${esc(DLB_MAP.source.build)} · checked ${esc(S.game.patch.checked)}.</p>
       ${LOCAL ? `<p id="sPatch">${esc(patchStatusText())} <button class="btn" id="sPatchCheck">Check for a new patch</button></p>` : ''}
+      ${DESK ? `<h3>3D city</h3><p id="sCity">${esc(cityText())}</p><div class="btnrow"><button class="btn" id="sCityBuild">Rebuild it now</button><button class="btn" id="sCityPick">Choose the Deadlock folder…</button></div>
+      <p class="hint">Macro Lab builds the 3D city on this PC from your own Deadlock install (about half a minute), and again after a patch changes the map. It stays on this PC.</p>` : ''}
       <p class="muted">Unofficial fan-made tool. Not affiliated with or endorsed by Valve.</p>
       <ul class="help">${S.game.sources.map(x => `<li><a href="${esc(x.url)}" target="_blank" rel="noopener" style="color:var(--acc)">${esc(x.name)}</a></li>`).join('')}</ul>`);
     const set = (k, v) => { s[k] = v; saveSettings(); applyAudioSettings(); };
@@ -1396,6 +1422,10 @@
       await checkPatches(true);
       d.querySelector('#sPatch').firstChild.textContent = patchStatusText() + ' ';
     };
+    if (DESK) {
+      d.querySelector('#sCityBuild').onclick = () => { DESK.city.build(); };
+      d.querySelector('#sCityPick').onclick = () => { DESK.city.chooseGame(); };
+    }
     d.querySelector('#sIcons').onchange = e => { s.iconSet = e.target.value; saveSettings(); view.setIconSet(s.iconSet); tick(true); };
     d.querySelectorAll('[data-al]').forEach(c => c.onchange = () => { s.alerts[c.dataset.al] = c.checked; saveSettings(); renderUpcoming(); });
     d.querySelectorAll('[data-test]').forEach(b => b.onclick = () => { A.unlock(); A.play(b.dataset.test); });
@@ -1429,6 +1459,8 @@
         <label class="chk"><input type="checkbox" data-s="plan" ${ss.plan !== false ? 'checked' : ''}> City plan (streets, buildings)</label>
         <label class="chk"><input type="checkbox" data-s="indoor" ${ss.indoor !== false ? 'checked' : ''}> Indoor areas (warm)</label>
         <label class="chk"><input type="checkbox" data-s="doors" ${ss.doors !== false ? 'checked' : ''}> Doorways</label>
+        <label class="chk"><input type="checkbox" data-s="bridges" ${ss.bridges !== false ? 'checked' : ''}> Bridges and walkways</label>
+        <label class="chk"><input type="checkbox" data-s="cover" ${ss.cover !== false ? 'checked' : ''}> Cover (cars, barricades, crates)</label>
         <label class="chk"><input type="checkbox" data-s="heights" ${ss.heights ? 'checked' : ''}> Roof and tunnel shading</label>
         <label class="chk"><input type="checkbox" data-s="labels" ${ss.labels ? 'checked' : ''}> Place names</label>
         <label class="chk"><input type="checkbox" data-s="lanes" ${ss.lanes ? 'checked' : ''}> Lanes</label>
@@ -1475,6 +1507,8 @@
       document.body.classList.toggle('shade-heights', !!ss.heights);
       document.body.classList.toggle('no-indoor', ss.indoor === false);
       document.body.classList.toggle('no-doors', ss.doors === false);
+      document.body.classList.toggle('no-bridges', ss.bridges === false);
+      document.body.classList.toggle('no-cover', ss.cover === false);
       document.body.classList.toggle('no-zips', !ss.zips);
       const k = S.settings.planLevel;
       plan.style.opacity = Math.min(1, k);
@@ -1486,8 +1520,8 @@
   }
   function openHelp() {
     const G = S.game, orb = G.troopers.soulOrbRangeM;
-    dlgShell('#dlgHelp', 'How to use Deadlock Board', `
-      <p class="muted">Start with the first box. The rest is there when you want it: click a heading to open it.</p>
+    dlgShell('#dlgHelp', 'How to use Macro Lab', `
+      <p class="muted">Start with the first box. The rest is there when you want it: click a heading to open it. <button class="btn" id="hAbout">About</button></p>
       <details class="help" open><summary>1. Start a match (30 seconds)</summary>
       <ol class="help">
         <li><b>Click the board once</b> so it can play sounds (the orange button at the bottom of the map).</li>
@@ -1554,6 +1588,8 @@
       <p><b>Share</b> at the top copies the link for friends and explains how to install it with the Hidden King icon. Everyone's settings and edits stay in their own browser.</p>
       <p><b>God mode</b> edits anything (positions, timings). Its changes are saved in this browser; export them from god mode to keep a copy.${LOCAL ? ' After a patch, give Claude the patch notes and ask it to update <code>data/game-data.js</code> (steps in <code>CLAUDE.md</code>).' : ''}</p>
       </details>`);
+    const ha = document.querySelector('#hAbout');
+    if (ha) ha.onclick = openAbout;
   }
 
   // ---------- god mode ----------
@@ -1697,7 +1733,9 @@
   const HK_PORT = 47819;
   // Opened from this PC (desktop shortcut or a local test server). A shared web link must never try to reach
   // the viewer's computer: no hotkey helper, no patch watch, no sounds-folder lookup.
-  const LOCAL = location.protocol === 'file:' || ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+  // The Holoboard desktop app (desktop/preload.js) gives the page hotkeys, patch news and the 3D city build directly.
+  const DESK = window.holoDesktop || null;
+  const LOCAL = !!DESK || location.protocol === 'file:' || ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
 
   // ---------- patch watch: Steam's patch notes (through the hotkeys helper) vs data/game-data.js ----------
   const PW = { info: null, error: null, at: 0 };
@@ -1719,11 +1757,14 @@
   }
   async function checkPatches(force) {
     try {
-      const r = await fetch(`http://127.0.0.1:${HK_PORT}/patches${force ? '?refresh=1' : ''}`, { cache: 'no-store' });
-      PW.info = await r.json();
+      if (DESK) PW.info = await DESK.patches(force);
+      else {
+        const r = await fetch(`http://127.0.0.1:${HK_PORT}/patches${force ? '?refresh=1' : ''}`, { cache: 'no-store' });
+        PW.info = await r.json();
+      }
       PW.error = null;
     } catch (e) {
-      PW.error = 'needs the helper. Open the board from the Deadlock Board desktop shortcut.';
+      PW.error = DESK ? 'could not ask the app.' : 'needs the helper. Open the board from the Deadlock Board desktop shortcut.';
     }
     PW.at = now();
     const b = $('#btnPatch');
@@ -1843,6 +1884,11 @@
     document.body.dataset.hotkeys = on ? 'on' : 'off';
   }
   function startHotkeyClient() {
+    if (DESK) {                                   // the app registers the keys itself and sends each press
+      DESK.onHotkey(a => runHotkey(a));
+      DESK.hotkeys().then(k => hotkeyStatus(k.some(x => x.ok), k));
+      return;
+    }
     // Polling runs in a worker so it keeps working while the game covers this window.
     const code = `let seq=-1;const port=${HK_PORT};
       async function poll(){try{const r=await fetch('http://127.0.0.1:'+port+'/poll?since='+Math.max(seq,0),{cache:'no-store'});const j=await r.json();
@@ -1879,16 +1925,22 @@
   function openHotkeys() {
     const rows = HK.keys.map(k => `<tr><td>${esc(prettyCombo(k.combo))}</td><td>${esc(HK_LABEL[k.action] || k.action)}${k.ok === false ? ` <span class="bad">· not working: ${esc(k.error || 'key taken')}</span>` : ''}</td></tr>`).join('');
     dlgShell('#dlgHelp', 'Hotkeys', `
-      <p>${HK.on ? '<b style="color:var(--good)">On.</b> These work while Deadlock is in front.' : '<b style="color:var(--bad)">Off.</b> Open the board from the <b>Deadlock Board</b> desktop shortcut to turn them on (it starts a small helper that listens for these keys).'}</p>
+      <p>${HK.on ? '<b style="color:var(--good)">On.</b> These work while Deadlock is in front.' : DESK ? '<b style="color:var(--bad)">Off.</b> Windows wouldn\'t give Macro Lab these keys (another program uses them). Change them below.' : '<b style="color:var(--bad)">Off.</b> Open the board from the <b>Deadlock Board</b> desktop shortcut to turn them on (it starts a small helper that listens for these keys).'}</p>
       <table class="hk-table">${rows}</table>
       <h3>Notes</h3>
       <ul class="help">
         <li>Click the board once after opening it, so Chrome lets it play sound.</li>
         <li>Chrome only opens the floating Next Up window from a click (Start or Float Next Up), never from a hotkey.</li>
         <li>"Your team" is the team at the bottom of the map. Press <b>Flip</b> if you're playing ${esc(S.game.teams.sapphire.name)}.</li>
-        <li>To change a key, edit <code>hotkeys.json</code> in the Deadlock Board folder (for example <code>"ctrl+alt+f5"</code>), then close the board and reopen it from the shortcut.</li>
-        <li>The helper only talks to this board on your PC (127.0.0.1). It never touches the game, and it closes itself about a minute and a half after you close the board.</li>
+        ${DESK ? `<li>To change a key, press <button class="btn" id="hkFile">Open the hotkeys file</button>, edit it (for example <code>"ctrl+alt+f5"</code>), save, then <button class="btn" id="hkReload">Use the new keys</button>.</li>
+        <li>Macro Lab registers these keys with Windows while it's open. It never touches the game.</li>`
+        : `<li>To change a key, edit <code>hotkeys.json</code> in the Deadlock Board folder (for example <code>"ctrl+alt+f5"</code>), then close the board and reopen it from the shortcut.</li>
+        <li>The helper only talks to this board on your PC (127.0.0.1). It never touches the game, and it closes itself about a minute and a half after you close the board.</li>`}
       </ul>`);
+    if (DESK) {
+      $('#hkFile').onclick = () => DESK.openHotkeysFile();
+      $('#hkReload').onclick = async () => { const k = await DESK.reloadHotkeys(); hotkeyStatus(k.some(x => x.ok), k); openHotkeys(); };
+    }
   }
 
   // ---------- scenarios: a situation, a question, and the answer as steps (app/scenario.js) ----------
@@ -2086,7 +2138,7 @@
     const copy = (text, what) => navigator.clipboard.writeText(text).then(() => toast(what + ' copied')).catch(() => { d.querySelector('#scCode').select(); toast('Press Ctrl+C to copy'); });
     d.querySelector('#scCopyCode').onclick = () => copy(code, 'Code');
     d.querySelector('#scCopyLink').onclick = () => copy(link, 'Link');
-    d.querySelector('#scFile').onclick = () => download(fileName(scnTitle(scn)) + '.holoboard.json', SCN.toFile(scn), 'application/json');
+    d.querySelector('#scFile').onclick = () => download(fileName(scnTitle(scn)) + '.macrolab.json', SCN.toFile(scn), 'application/json');
   }
   function pasteScenario() {
     const d = dlgShell('#dlgShare', 'Open a shared scenario', `
@@ -2140,7 +2192,7 @@
         fin.value = '';
       };
       const all = box.querySelector('#scSaveAll');
-      if (all) all.onclick = () => download('holoboard-scenarios.json', SCN.toFileAll(SX.list), 'application/json');
+      if (all) all.onclick = () => download('macrolab-scenarios.json', SCN.toFileAll(SX.list), 'application/json');
       box.querySelectorAll('.sc-item').forEach(row => {
         const s = SX.list[Number(row.dataset.i)];
         row.querySelector('[data-a=play]').onclick = () => openScenario(s, 'play');
@@ -2221,6 +2273,71 @@
     on('#scNext', () => playStep(SX.i + 1));
     on('#scPrev', () => playStep(SX.i - 1));
     on('#scAgain', playAgain);
+  }
+
+  // ---------- the 3D city in the desktop app (built from the user's own install; desktop/main.js) ----------
+  let CITY = null;
+  function cityText() {
+    const c = CITY;
+    if (!c) return 'Checking…';
+    if (c.state === 'building') return 'Building: ' + c.msg + ' (' + c.pct + '%).';
+    if (c.state === 'waiting') return (c.built ? 'An update' : 'The first build') + ' waits until Deadlock is closed, so the game never stutters. Rebuild it now to do it anyway.';
+    if (c.state === 'error') return 'Could not build it: ' + (c.error || 'unknown error') + '.';
+    if (!c.game) return 'Deadlock wasn\'t found on this PC. Choose its folder below.';
+    if (c.dev) return 'Using the model from the project folder (development).';
+    if (!c.built) return 'Not built yet.';
+    return c.current ? 'Built from your install ' + new Date(c.builtAt).toLocaleString() + '. Up to date with the game.' : 'Out of date: ' + c.reason + '.';
+  }
+  function showCity(c) {
+    CITY = c;
+    const el = $('#cityChip');
+    const sc = document.querySelector('#sCity');
+    if (sc) sc.textContent = cityText();
+    const loaded = !!window.HOLO_MODEL;
+    let html = '';
+    if (c.state === 'building') html = `<span>${loaded ? 'Updating' : 'Building'} the 3D city from your Deadlock install · ${esc(c.msg)}</span><i style="--p:${c.pct}%"></i>`;
+    else if (c.state === 'ready') {
+      // First city on this PC: switch it on straight away (unless a scenario is being edited). Otherwise offer it.
+      if (!loaded && !SX.mode) { autosave(true); location.reload(); return; }
+      // Otherwise offer the new city, unless this page already has it.
+      if (window.HOLO_MODEL.meta.builtAt !== c.builtAt) html = '<span>The 3D city is updated.</span><button id="cityLoad">Load it</button>';
+    } else if (c.state === 'waiting' && !loaded) html = '<span>The 3D city gets built once Deadlock is closed.</span><button id="cityNow">Build it now</button>';
+    else if (c.state === 'error') html = `<span>Couldn't build the 3D city.</span><button id="cityWhy">Why?</button><button id="cityRetry">Try again</button>`;
+    else if (!c.game && !c.built) html = '<span>3D city: Deadlock wasn\'t found.</span><button id="cityPick">Choose its folder…</button>';
+    el.hidden = !html;
+    el.innerHTML = html;
+    const on = (id, fn) => { const b = el.querySelector(id); if (b) b.onclick = fn; };
+    on('#cityLoad', () => { autosave(true); location.reload(); });
+    on('#cityWhy', () => toast('3D city', c.error || 'unknown error'));
+    on('#cityRetry', () => DESK.city.build());
+    on('#cityNow', () => DESK.city.build());
+    on('#cityPick', () => DESK.city.chooseGame());
+  }
+
+  // ---------- About (the app's name, version, what it does and doesn't do, credits) ----------
+  async function openAbout() {
+    const info = DESK ? await DESK.info() : null;
+    const name = 'Macro Lab';
+    const d = dlgShell('#dlgHelp', 'About ' + name, `
+      <div class="about-head"><img src="assets/holoboard-128.png" alt="" width="64" height="64"><div><b>${name}</b>${info ? ` <span class="muted">version ${esc(info.version)}</span>` : ''}<br><span class="muted">Tactical map and decision trainer for Deadlock: spawn timers, lanes, hero pieces, scenarios${DESK ? ' and a 3D hologram of the city' : ''}.</span></div></div>
+      <p><b>Unofficial fan-made tool.</b> Not affiliated with, endorsed or sponsored by Valve Corporation. Deadlock and Valve are trademarks of Valve Corporation.</p>
+      <h3>Your game and your data</h3>
+      <ul class="help">
+        ${DESK ? '<li>The 3D city is built on this PC from your own Deadlock install, and stays here. Macro Lab ships none of Valve\'s art, models, sounds or map files.</li>' : ''}
+        <li>It never reads the game's memory, never changes game files and never draws over the game: it's a separate map, like one on a second monitor.</li>
+        <li>No accounts and no tracking. ${DESK ? 'The only thing it asks the internet for is Steam\'s public Deadlock news, to spot new patches.' : 'This page stores your settings in your own browser only.'}</li>
+        <li>Your scenarios, settings and drawings stay on this ${DESK ? 'PC' : 'browser'}. Shared scenarios travel inside the code or file you send; nothing is uploaded.</li>
+      </ul>
+      <h3>Thanks</h3>
+      <ul class="help">
+        <li>Map data, timers and checks: ${S.game.sources.map(x => `<a href="${esc(x.url)}" target="_blank" rel="noopener" style="color:var(--acc)">${esc(x.name)}</a>`).join(', ')}.</li>
+        <li>Built with three.js, glTF Transform and meshoptimizer${DESK ? ', ValveResourceFormat and ValvePak (reading the game\'s files), Electron and .NET' : ''}. All open source (MIT or BSD licences).</li>
+      </ul>
+      ${DESK ? '<div class="btnrow"><button class="btn" id="abNotices">Licences</button><button class="btn" id="abData">Open my Macro Lab folder</button></div><p class="hint">Your Macro Lab folder holds the 3D city, your hotkeys file and settings. Back it up to keep everything.</p>' : ''}`);
+    if (DESK) {
+      d.querySelector('#abNotices').onclick = () => DESK.openNotices();
+      d.querySelector('#abData').onclick = () => DESK.openDataFolder();
+    }
   }
 
   // ---------- boot ----------
@@ -2386,6 +2503,17 @@
   document.addEventListener('pointerdown', () => A.unlock(), { once: true });
   if ('speechSynthesis' in window) speechSynthesis.onvoiceschanged = () => {};
   window.addEventListener('beforeunload', () => autosave(true));
+  $('.brand b').title = 'About';
+  $('.brand b').onclick = openAbout;
+  if (DESK) {
+    // The app: its own name, and sound needs no first click there.
+    document.title = 'Macro Lab';
+    $('.brand b').textContent = 'Macro Lab';
+    $('#soundChip').hidden = true;
+    A.unlock();
+    DESK.city.onChange(showCity);
+    DESK.city.status().then(showCity);
+  }
   renderScenarios();
   openSharedLink();
   window.addEventListener('hashchange', openSharedLink);

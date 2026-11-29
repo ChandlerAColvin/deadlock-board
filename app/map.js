@@ -246,7 +246,8 @@
         if (P0) {
           const plan = el('g', { class: 'cityplan', transform: flip ? 'rotate(180 500 500)' : '' }, L.bg);
           if (!defs.querySelector('#cp-glow')) defs.insertAdjacentHTML('beforeend', '<filter id="cp-glow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="4"/></filter>');
-          for (const name of ['ground', 'tunnels', 'indoor', 'steam', 'walls', 'roofs', 'doors']) {
+          // Cover (cars, barricades, crates) sits on the street; bridges and walkways pass over it, drawn see-through.
+          for (const name of ['ground', 'tunnels', 'indoor', 'steam', 'walls', 'cover', 'bridges', 'roofs', 'doors']) {
             if (!P0.layers[name]) continue;
             // The steam room (hides you and muffles sound) gets a soft purple glow under its light purple floor.
             if (name === 'steam') el('path', { d: P0.layers[name], class: 'cp-steam-glow', filter: 'url(#cp-glow)', 'fill-rule': 'evenodd' }, plan);

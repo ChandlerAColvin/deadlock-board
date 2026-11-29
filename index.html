@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="robots" content="noindex">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Deadlock Board</title>
+<title>Macro Lab</title>
 <meta name="theme-color" content="#0b1117">
-<link rel="icon" href="assets/hidden-king.svg" type="image/svg+xml">
-<link rel="icon" href="assets/hidden-king-192.png" sizes="192x192" type="image/png">
-<link rel="apple-touch-icon" href="assets/hidden-king-192.png">
+<link rel="icon" href="assets/holoboard.svg" type="image/svg+xml">
+<link rel="icon" href="assets/holoboard-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="assets/holoboard-256.png">
 <script>
   // The app manifest makes the web version installable (Hidden King icon on the desktop). Browsers can't read it
   // from a file:// page, so the local copy skips it.
@@ -18,7 +18,7 @@
 </head>
 <body>
 <header class="top">
-  <div class="brand"><b>Deadlock Board</b><span id="patchBadge" class="badge"></span></div>
+  <div class="brand"><b>Macro Lab</b><span id="patchBadge" class="badge"></span></div>
   <div class="tools">
     <button id="btnPatch" class="tb patch" hidden title="Steam has a Deadlock patch newer than the board's timings">New patch</button>
     <button id="btnFloat" class="tb" title="Keep the Next Up card on top of other windows, including the game in borderless windowed mode">Float Next Up</button>
@@ -85,6 +85,7 @@
     <div id="godBanner" class="godbanner" hidden>God mode: drag anything, click to edit, right-click to add</div>
     <div id="scnBanner" class="scnbanner" hidden></div>
     <div id="scnCard" class="scncard" hidden></div>
+    <div id="cityChip" class="citychip" hidden></div>
     <div class="zoom">
       <button id="z3d" hidden title="3D view: zoom in on a lane and the board tilts into a 3D city. Drag to pan, wheel to zoom, Shift-drag or middle-drag to turn and tilt. Click to switch it off or on.">3D</button><button id="zIn" title="Zoom in">+</button><button id="zOut" title="Zoom out">−</button><button id="zFit" title="Fit map">Fit</button>
     </div>
