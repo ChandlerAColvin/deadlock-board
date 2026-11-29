@@ -220,7 +220,7 @@
     if (S.clock.running) moveFronts(dt);
     if (t < S.match.t) S.match.seek(t); else S.match.t = t;
     S.lastT = t;
-    if (S.clock.running || force) fireAlerts();
+    if ((S.clock.running || force) && !SX.mode) fireAlerts();
     $('#clock').textContent = E.fmt(t);
     $('#clock').classList.toggle('running', S.clock.running);
     const scrub = $('#scrub');
@@ -858,7 +858,7 @@
     }
     document.querySelectorAll('.panel[data-sec]').forEach(p => p.classList.toggle('shut', !!PN.shut[p.dataset.sec]));
   }
-  function setSide(side, patch) { Object.assign(PN[side], patch); saveSettings(); applySides(); renderPins(true); if (PN.right.tab === 'routes') renderRoutesTab(); }
+  function setSide(side, patch) { Object.assign(PN[side], patch); saveSettings(); applySides(); renderPins(true); if (PN.right.tab === 'routes') renderRoutesTab(); if (PN.right.tab === 'scenarios') renderScenarios(); }
   for (const side of ['left', 'right']) {
     const a = sideEl(side);
     a.querySelector('.collapse').onclick = () => setSide(side, { collapsed: !PN[side].collapsed });
@@ -1274,7 +1274,14 @@
       : `<button data-a="hero" class="primary">Killed by a hero (${E.fmt(E.respawnTime(S.game, t, false))})</button><button data-a="unit">Killed by troopers or an objective (${E.fmt(E.respawnTime(S.game, t, true))})</button>`;
     const RINGS = [0, 8, 15, 20, 25, 30, 42];
     const ringRow = `<div class="sub" style="margin-top:8px">Distance circle</div><div class="acts">${RINGS.map(r => `<button data-ring="${r}" class="${(h.ring || 0) === r ? 'primary' : ''}">${r ? r + ' m' : 'Off'}</button>`).join('')}<input data-ringc type="number" min="1" max="200" placeholder="m" title="Any distance in metres, then Enter" value="${h.ring && !RINGS.includes(h.ring) ? h.ring : ''}" style="width:58px;min-height:30px"></div>`;
-    openPop(evt, `<h4>${esc(h.name)}</h4><div class="sub">${esc(S.game.teams[h.team].name)} · ${esc(sub)}</div><div class="acts">${acts}<button data-a="pick">Change hero</button></div>${ringRow}`, pop => {
+    // Level: only where the 3D model knows of a bridge, balcony or walkable roof above this spot.
+    const up = view.upperAt ? view.upperAt(h.u, h.v) : null;
+    const lvlRow = up == null && h.h == null ? '' : `<div class="sub" style="margin-top:8px">Level</div><div class="acts"><button data-lvl="0" class="${h.h == null ? 'primary' : ''}">Street</button><button data-lvl="1" class="${h.h != null ? 'primary' : ''}"${up == null ? ' disabled' : ''}>Up on the bridge / roof</button></div>`;
+    openPop(evt, `<h4>${esc(h.name)}</h4><div class="sub">${esc(S.game.teams[h.team].name)} · ${esc(sub)}</div><div class="acts">${acts}<button data-a="pick">Change hero</button></div>${ringRow}${lvlRow}`, pop => {
+      pop.querySelectorAll('[data-lvl]').forEach(b => b.onclick = () => {
+        if (b.dataset.lvl === '1' && up != null) h.h = Math.round(up * 10) / 10; else delete h.h;
+        closePop(); drawHeroes(); autosave(true);
+      });
       const setRing = r => { h.ring = r > 0 ? Math.min(200, r) : 0; closePop(); drawHeroes(); autosave(true); };
       pop.querySelectorAll('[data-ring]').forEach(b => b.onclick = () => setRing(Number(b.dataset.ring)));
       const rc = pop.querySelector('[data-ringc]');
@@ -1500,7 +1507,8 @@
       <details class="help" open><summary>3. Reading the map</summary>
       <ul class="help">
         <li>Building outlines follow the game's own minimap, at true scale, plus the free-standing pillars and blocks it leaves out. <b>Slate</b> is walls, buildings and solid blocks. <b>Warm brown</b> is inside a building: a roofed space with walls around it. <b>Dark blue-grey</b> is outside: streets, alleys, yards, and awnings or bridges over them. A short <b>sand-coloured line</b> marks a doorway into a building. The <b>purple</b> room is the steam room that hides you and muffles sound.</li>
-        <li><b>3D</b> (when the city model is built on this PC): zoom in on a lane and the board tilts into a 3D city. Roofs and upper floors near where you look are cut away (a faint glow shows them) so you can see the street and move heroes anywhere. Drag to pan, wheel to zoom, Shift-drag or middle-drag to turn and tilt; zoom out to go back to the flat map. The <b>3D</b> button by the zoom buttons switches it off or on.</li>
+        <li><b>3D</b> (when the city model is built on this PC): zoom in on a lane and the board tilts into a 3D city. Roofs and upper floors near where you look are cut away (a faint glow shows them) so you can see the street and move heroes anywhere. Drag to pan, wheel to zoom, Shift-drag or middle-drag to turn and tilt; zoom out to go back to the flat map. The <b>3D</b> button by the zoom buttons switches it off or on. Drop a hero on a bridge, balcony or walkable roof and it stands up there (a thin line down to the street; a small ▲ on the flat map); right-click a hero to put it back on the street.</li>
+        <li><b>Scenarios</b> (right side) are for practising decisions: set up a situation (heroes, lanes, the clock, drawings), press <b>New scenario from the board</b>, write the question, then <b>+ Step</b> and move the pieces to show the answer, one step at a time with a note each. Everything you change, and the view you leave it at, saves into the step on show. <b>▶</b> plays one: move the pieces to answer it yourself, then <b>Show answer</b> (or Enter) glides the pieces through the steps with arrows, and your own moves stay as dashed rings to compare. <b>Share</b> gives a code or link; nothing is uploaded. Your own board comes back when you close the scenario.</li>
         <li>Indoor areas and doorways are worked out from the game's files, so an odd spot can read wrong, and ways in through a window or from a roof, or openings wider than 6 m, aren't marked as doorways. Both can be switched off in <b>Layers</b>, which also has a faint tint for upper floors and below-street areas.</li>
         <li>Each lane has two lines on the game's own curves: the thin one is its <b>zipline</b>, the soft band is the <b>street the troopers walk</b>. The band shows how far each side has pushed (your push in the lane's colour, theirs in red, like the in-game map), and the crossed swords are where the waves meet.</li>
         <li>Icons follow the in-game minimap. Your structures are lane-coloured, enemy ones red. Sinner's Sacrifice is electric cyan. Faded icons aren't up yet, and boxes and healing bats stay grey until they spawn.</li>
@@ -1658,6 +1666,7 @@
   // ---------- saving the session ----------
   let lastSave = 0;
   function autosave(force) {
+    if (SX.mode) { captureStep(force); return; }
     if (!force && now() - lastSave < 3000) return;
     lastSave = now();
     store.set('session', {
@@ -1882,6 +1891,338 @@
       </ul>`);
   }
 
+  // ---------- scenarios: a situation, a question, and the answer as steps (app/scenario.js) ----------
+  // Library in localStorage (dlb.scenarios). While one is open, the board shows it and your own board waits in the saved
+  // session: autosave writes into the scenario's current step (editing) or nowhere (playing), and closing brings the
+  // session back. Playing: the question card on the map; you move pieces to answer, then Show answer puts your try
+  // aside as ghosts and glides the pieces through the steps, with arrows for each move.
+  const SCN = window.HB_SCENARIO;
+  const SX = { list: [], open: null, i: 0, mode: null, revealed: false, tried: null, shared: false, homeCam: null, anim: 0, lastCap: 0 };
+  {
+    let raw = [];
+    try { raw = JSON.parse(localStorage.getItem('dlb.scenarios') || '[]'); } catch (e) { raw = []; }
+    for (const x of Array.isArray(raw) ? raw : []) { try { SX.list.push(SCN.cleanScenario(x)); } catch (e) { /* skip a broken entry */ } }
+  }
+  function saveScenarios() {
+    try { localStorage.setItem('dlb.scenarios', JSON.stringify(SX.list)); return true; } catch (e) {
+      toast('Scenario not saved: browser storage is full', 'Save some scenarios to a file (Scenarios tab) and delete them here.');
+      return false;
+    }
+  }
+  const scnTitle = s => s.title.trim() || 'Untitled scenario';
+  const inList = s => SX.list.includes(s);
+  function boardSnap() { return SCN.capture(S, { camera: view.camera(), flip: view.isFlipped() }); }
+  function redrawBoard() { drawHeroes(); view.drawDrawings(S.drawings); renderLineup(); renderLanes(true); renderClockButtons(); tick(true); }
+  // Put a snapshot on the board (pieces, lanes, drawings, match clock and objectives, flip; the camera unless kept).
+  function showSnap(snap, keepCamera) {
+    SX.loading = true;                                     // nothing is captured until the snapshot is fully on show
+    if (S.clock.running) pause();
+    if (view.isFlipped() !== snap.flip) { view.setFlip(snap.flip); $('#btnFlip').classList.toggle('on', snap.flip); applyStatic(); }
+    SCN.applyTo(S, snap);
+    S.match = new E.Match(S.game, S.markers, { riftMode: snap.match.riftMode, seed: snap.match.seed });
+    S.match.load(snap.match);
+    S.clock = { running: false, speed: S.clock.speed || 1, t0: S.match.t, real0: 0 };
+    S.lastT = S.match.t;
+    S.selHero = -1;
+    if (!keepCamera && snap.camera) view.setCamera(snap.camera);
+    redrawBoard();
+    SX.loading = false;
+  }
+  // Pieces and lane fronts glide from one snapshot to the next while the camera flies to the new step's view.
+  function glide(from, to, ms, done) {
+    const id = ++SX.anim, t0 = now(), c0 = view.camera(), c1 = to.camera;
+    const frame = () => {
+      if (id !== SX.anim) return;
+      const f = Math.min(1, (now() - t0) / ms);
+      const mid = SCN.between(from, to, f);
+      S.heroes = mid.heroes;
+      Object.assign(S.fronts, mid.fronts);
+      drawHeroes();
+      view.drawFronts(S.fronts, S.laneStates);
+      if (c1) view.setCamera(SCN.cameraBetween(c0, c1, f));
+      if (f < 1) { requestAnimationFrame(frame); return; }
+      SX.anim = 0;
+      showSnap(to, true);
+      done && done();
+    };
+    requestAnimationFrame(frame);
+  }
+  const stopGlide = () => { SX.anim = 0; };
+  // Arrows for the moves into the step on show; after Show answer, your own try as ghosts.
+  function drawStepMoves() {
+    if (!SX.open) { view.drawMoves(null); return; }
+    const mv = SX.i > 0 ? SCN.moves(SCN.snapAt(SX.open, SX.i - 1), SCN.snapAt(SX.open, SX.i)) : [];
+    view.drawMoves(mv, SX.mode === 'play' && SX.revealed ? SX.tried : null);
+  }
+  // Editing: the board is the current step; whatever changes there is written into it.
+  function captureStep(force) {
+    if (SX.mode !== 'edit' || SX.anim || SX.loading) return false;
+    if (!force && now() - SX.lastCap < 800) return false;
+    SX.lastCap = now();
+    const snap = boardSnap(), cur = SCN.snapAt(SX.open, SX.i);
+    if (JSON.stringify(cur) === JSON.stringify(snap)) return false;
+    if (SX.i === 0) SX.open.start = snap; else SX.open.steps[SX.i - 1].snap = snap;
+    if (inList(SX.open)) saveScenarios();
+    drawStepMoves();
+    return true;
+  }
+
+  function openScenario(scn, mode, opts) {
+    opts = opts || {};
+    if (!SX.mode) {
+      autosave(true);                                       // your own board, kept in the session until you close
+      SX.homeCam = view.camera();
+    } else if (SX.mode === 'edit') captureStep(true);
+    stopGlide();
+    closePop();
+    if (S.god) setGod(false);
+    if (rtEdit) endEdit();
+    SX.open = scn; SX.mode = mode; SX.i = 0; SX.revealed = false; SX.tried = null; SX.shared = !!opts.shared;
+    showSnap(scn.start);
+    drawStepMoves();
+    setSide('right', { tab: 'scenarios', collapsed: false });
+    renderScenarioUI();
+  }
+  function closeScenario() {
+    if (!SX.mode) return;
+    if (SX.mode === 'edit') captureStep(true);
+    stopGlide();
+    SX.open = null; SX.mode = null; SX.tried = null; SX.revealed = false; SX.shared = false;
+    view.drawMoves(null);
+    const sess = store.get('session', null);
+    if (!restore()) newMatch(true);
+    setMode(S.mode);
+    const fl = !!(sess && sess.flip);
+    if (view.isFlipped() !== fl) view.setFlip(fl);
+    $('#btnFlip').classList.toggle('on', view.isFlipped());
+    applyStatic();
+    S.selHero = -1;
+    redrawBoard();
+    if (SX.homeCam) view.setCamera(SX.homeCam);
+    if (location.hash.startsWith('#s=')) history.replaceState(null, '', location.pathname + location.search);
+    renderScenarioUI();
+  }
+  // Editing: go to a step (0 = the situation).
+  function editStep(i) {
+    captureStep(true);
+    const from = SCN.snapAt(SX.open, SX.i);
+    SX.i = Math.max(0, Math.min(SX.open.steps.length, i));
+    const to = SCN.snapAt(SX.open, SX.i);
+    drawStepMoves();
+    renderScenarioUI();
+    glide(from, to, 450);
+  }
+  function addStep() {
+    captureStep(true);
+    const snap = boardSnap();
+    SX.open.steps.splice(SX.i, 0, { note: '', snap });
+    SX.i++;
+    if (inList(SX.open)) saveScenarios();
+    drawStepMoves();
+    renderScenarioUI();
+    toast('Step ' + SX.i + ' added', 'Move the pieces to show what happens next. It saves by itself.');
+  }
+  function deleteStep() {
+    if (SX.i === 0) return;
+    SX.open.steps.splice(SX.i - 1, 1);
+    const to = SCN.snapAt(SX.open, SX.i - 1);
+    SX.i--;
+    if (inList(SX.open)) saveScenarios();
+    showSnap(to);
+    drawStepMoves();
+    renderScenarioUI();
+  }
+  // Playing.
+  function playReveal() {
+    const tried = boardSnap();
+    SX.tried = SCN.moves(SX.open.start, tried).map(m => tried.heroes[m.i]);
+    SX.revealed = true;
+    showSnap(SX.open.start, true);                          // pieces back to the situation; your try stays as ghosts
+    if (SX.open.steps.length) playStep(1); else { drawStepMoves(); renderScenarioUI(); }
+  }
+  function playStep(i) {
+    i = Math.max(0, Math.min(SX.open.steps.length, i));
+    const from = SCN.snapAt(SX.open, SX.i), to = SCN.snapAt(SX.open, i);
+    SX.i = i;
+    drawStepMoves();
+    renderScenarioUI();
+    glide(from, to, 900);
+  }
+  function playAgain() {
+    stopGlide();
+    SX.i = 0; SX.revealed = false; SX.tried = null;
+    showSnap(SX.open.start);
+    drawStepMoves();
+    renderScenarioUI();
+  }
+  function scenarioKey(e) {
+    if (SX.mode !== 'play') return false;
+    const k = e.key;
+    if (k === 'ArrowRight' || k === 'PageDown' || k === 'Enter') { if (!SX.revealed) playReveal(); else if (SX.i < SX.open.steps.length) playStep(SX.i + 1); return true; }
+    if (k === 'ArrowLeft' || k === 'PageUp') { if (SX.revealed && SX.i > 1) playStep(SX.i - 1); return true; }
+    return false;
+  }
+
+  // ---------- sharing scenarios ----------
+  function addScenarios(list, open) {
+    for (const s of list) {
+      if (SX.list.some(x => x.id === s.id)) s.id = SCN.create(s.start).id;   // already have one with this id: keep both
+      SX.list.unshift(s);
+    }
+    saveScenarios();
+    if (open && list.length === 1) openScenario(list[0], 'play'); else renderScenarioUI();
+    toast(list.length === 1 ? 'Scenario added: ' + scnTitle(list[0]) : list.length + ' scenarios added');
+  }
+  const fileName = t => t.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-').slice(0, 60) || 'scenario';
+  async function shareScenario(scn) {
+    let code = '';
+    try { code = await SCN.encode(scn); } catch (e) { toast('Could not make a share code', e.message); return; }
+    const link = PUBLIC_URL + '#s=' + code;
+    const d = dlgShell('#dlgShare', 'Share “' + scnTitle(scn) + '”', `
+      <p>Send the code to a friend: they paste it in <b>Scenarios → Paste code or link</b>. Or send the link, which opens the scenario on the web board.</p>
+      <label class="field">Code <small class="muted">(${code.length} characters)</small><textarea id="scCode" rows="4" readonly>${esc(code)}</textarea></label>
+      <div class="btnrow"><button class="btn primary" id="scCopyCode">Copy code</button><button class="btn" id="scCopyLink">Copy link</button><button class="btn" id="scFile">Save as file</button></div>
+      <p class="hint">The link opens the flat web board (no 3D there); pieces up on bridges show a small ▲. Everything is in the code itself: nothing is uploaded anywhere.</p>`);
+    const copy = (text, what) => navigator.clipboard.writeText(text).then(() => toast(what + ' copied')).catch(() => { d.querySelector('#scCode').select(); toast('Press Ctrl+C to copy'); });
+    d.querySelector('#scCopyCode').onclick = () => copy(code, 'Code');
+    d.querySelector('#scCopyLink').onclick = () => copy(link, 'Link');
+    d.querySelector('#scFile').onclick = () => download(fileName(scnTitle(scn)) + '.holoboard.json', SCN.toFile(scn), 'application/json');
+  }
+  function pasteScenario() {
+    const d = dlgShell('#dlgShare', 'Open a shared scenario', `
+      <label class="field">Paste the code or the link<textarea id="scPaste" rows="5" placeholder="H1… or https://…#s=H1…"></textarea></label>
+      <div class="btnrow"><button class="btn primary" id="scPasteGo">Open</button></div><p class="hint" id="scPasteMsg"></p>`);
+    const ta = d.querySelector('#scPaste');
+    ta.focus();
+    d.querySelector('#scPasteGo').onclick = async () => {
+      try { const s = await SCN.decode(ta.value); d.close(); addScenarios([s], true); } catch (e) { d.querySelector('#scPasteMsg').textContent = e.message; }
+    };
+  }
+  async function openSharedLink() {
+    if (!location.hash.startsWith('#s=')) return;
+    try {
+      const s = await SCN.decode(location.hash);
+      const have = SX.list.find(x => x.id === s.id && JSON.stringify(x) === JSON.stringify(s));
+      openScenario(have || s, 'play', { shared: !have });
+    } catch (e) { toast('Could not open the shared scenario', e.message); }
+  }
+
+  // ---------- Scenarios tab, edit banner and the question card ----------
+  function renderScenarioUI() { renderScenarios(); renderScenarioCard(); }
+  function renderScenarios() {
+    const box = $('#scnPane');
+    if (!box || PN.right.tab !== 'scenarios') return;
+    const scn = SX.open;
+    if (!scn) {
+      const items = SX.list.map((s, i) => `<div class="sc-item" data-i="${i}">
+          <div class="sc-name"><b>${esc(scnTitle(s))}</b><small>${s.steps.length} step${s.steps.length === 1 ? '' : 's'} · ${E.fmt(s.start.match.t)}</small>${s.question ? `<span>${esc(s.question)}</span>` : ''}</div>
+          <div class="sc-acts"><button class="btn primary" data-a="play" title="Play: answer it yourself, then see the answer">▶</button><button class="btn" data-a="edit" title="Edit">✎</button><button class="btn" data-a="share" title="Share">⤴</button><button class="btn" data-a="del" title="Delete">✕</button></div></div>`).join('');
+      box.innerHTML = `
+        <div class="btnrow"><button class="btn primary" id="scNew">New scenario from the board</button></div>
+        <div class="btnrow"><button class="btn" id="scPasteBtn">Paste code or link</button><button class="btn" id="scOpenFile">Open file…</button>${SX.list.length ? '<button class="btn" id="scSaveAll">Save all to a file</button>' : ''}</div>
+        <input type="file" id="scFileIn" accept=".json,application/json" hidden>
+        ${items}
+        <p class="hint">A scenario is a situation on the board, a question (“what do you do here?”) and the answer as steps. Set the board up first (heroes, lanes, clock, drawings), then press <b>New scenario from the board</b>. Play one to answer it yourself: move the pieces, then <b>Show answer</b>.</p>`;
+      box.querySelector('#scNew').onclick = () => {
+        const s = SCN.create(boardSnap(), { title: '', question: '' });
+        SX.list.unshift(s);
+        saveScenarios();
+        openScenario(s, 'edit');
+        setTimeout(() => { const t = $('#scTitle'); if (t) t.focus(); }, 0);
+      };
+      box.querySelector('#scPasteBtn').onclick = pasteScenario;
+      const fin = box.querySelector('#scFileIn');
+      box.querySelector('#scOpenFile').onclick = () => fin.click();
+      fin.onchange = async () => {
+        const f = fin.files[0];
+        if (!f) return;
+        try { const list = SCN.fromFile(await f.text()); addScenarios(list, false); if (list.skipped) toast(list.skipped + ' entries in the file could not be read'); } catch (e) { toast('Could not open the file', e.message); }
+        fin.value = '';
+      };
+      const all = box.querySelector('#scSaveAll');
+      if (all) all.onclick = () => download('holoboard-scenarios.json', SCN.toFileAll(SX.list), 'application/json');
+      box.querySelectorAll('.sc-item').forEach(row => {
+        const s = SX.list[Number(row.dataset.i)];
+        row.querySelector('[data-a=play]').onclick = () => openScenario(s, 'play');
+        row.querySelector('[data-a=edit]').onclick = () => openScenario(s, 'edit');
+        row.querySelector('[data-a=share]').onclick = () => shareScenario(s);
+        row.querySelector('[data-a=del]').onclick = () => {
+          if (!confirm('Delete “' + scnTitle(s) + '”? This can’t be undone (save it to a file first if you may want it back).')) return;
+          SX.list = SX.list.filter(x => x !== s);
+          saveScenarios();
+          renderScenarios();
+        };
+      });
+      return;
+    }
+    const chips = ['Situation'].concat(scn.steps.map((_, k) => String(k + 1))).map((t, k) => `<button class="rt-chip${k === SX.i ? ' on' : ''}" data-step="${k}" ${SX.mode === 'play' && !SX.revealed && k > 0 ? 'disabled' : ''}>${t}</button>`).join('');
+    if (SX.mode === 'edit') {
+      box.innerHTML = `
+        <div class="btnrow"><button class="btn" id="scBack">← Done</button><button class="btn" id="scPlay">▶ Play it</button><button class="btn" id="scShare">Share</button></div>
+        <label class="field">Title<input id="scTitle" maxlength="${SCN.MAX.title}" value="${esc(scn.title)}" placeholder="e.g. Mid-Boss is up at 18:00"></label>
+        <label class="field">Question<textarea id="scQ" rows="3" maxlength="${SCN.MAX.question}" placeholder="e.g. You're Haze in York with 2 enemies missing. What do you do?">${esc(scn.question)}</textarea></label>
+        <div class="rt-group"><div class="rt-lab">Steps</div>${chips}<button class="rt-chip" id="scAdd" title="Add a step after this one, starting from this board">+ Step</button></div>
+        ${SX.i > 0 ? `<label class="field">Step ${SX.i} note<textarea id="scNote" rows="3" maxlength="${SCN.MAX.note}" placeholder="What happens here, and why">${esc(scn.steps[SX.i - 1].note)}</textarea></label><div class="btnrow"><button class="btn danger" id="scDelStep">Delete step ${SX.i}</button></div>` : ''}
+        <p class="hint">${SX.i === 0 ? 'The board is the <b>situation</b>: place heroes, set lanes, the clock and objectives, draw. ' : `The board is <b>step ${SX.i}</b>: move the pieces to show this step. Arrows show the moves from the step before. `}Changes save by themselves, and so does the view you leave it at (zoom in on the fight for a close-up). <b>+ Step</b> starts the next step from this board.</p>`;
+      const save = () => { if (inList(scn)) saveScenarios(); };
+      const t = box.querySelector('#scTitle'), q = box.querySelector('#scQ'), nt = box.querySelector('#scNote');
+      t.oninput = () => { scn.title = t.value.slice(0, SCN.MAX.title); renderScenarioCard(); };
+      q.oninput = () => { scn.question = q.value.slice(0, SCN.MAX.question); };
+      if (nt) nt.oninput = () => { scn.steps[SX.i - 1].note = nt.value.slice(0, SCN.MAX.note); };
+      [t, q, nt].forEach(x => { if (x) x.onchange = save; });
+      box.querySelector('#scBack').onclick = () => { save(); closeScenario(); };
+      box.querySelector('#scPlay').onclick = () => { captureStep(true); save(); openScenario(scn, 'play'); };
+      box.querySelector('#scShare').onclick = () => { captureStep(true); shareScenario(scn); };
+      box.querySelector('#scAdd').onclick = addStep;
+      const del = box.querySelector('#scDelStep');
+      if (del) del.onclick = deleteStep;
+      box.querySelectorAll('[data-step]').forEach(b => { b.onclick = () => editStep(Number(b.dataset.step)); });
+      return;
+    }
+    box.innerHTML = `
+      <div class="btnrow"><button class="btn" id="scBack">← Close</button>${SX.shared ? '<button class="btn primary" id="scKeep">Save to my scenarios</button>' : '<button class="btn" id="scEdit">✎ Edit</button>'}<button class="btn" id="scShare">Share</button></div>
+      <div class="sc-play"><b>${esc(scnTitle(scn))}</b>${scn.question ? `<p>${esc(scn.question)}</p>` : ''}</div>
+      <div class="rt-group"><div class="rt-lab">Steps</div>${chips}</div>
+      ${SX.revealed ? scn.steps.map((s, k) => `<div class="sc-stepnote${k + 1 === SX.i ? ' on' : ''}"><b>${k + 1}</b> ${s.note ? esc(s.note) : '<span class="muted">(no note)</span>'}</div>`).join('') : `<p class="hint">Move the pieces to show what you'd do, then press <b>Show answer</b> on the card (or Enter). Your moves stay on the map as dashed rings to compare.</p>`}`;
+    box.querySelector('#scBack').onclick = closeScenario;
+    box.querySelector('#scShare').onclick = () => shareScenario(scn);
+    const keep = box.querySelector('#scKeep');
+    if (keep) keep.onclick = () => { SX.list.unshift(scn); SX.shared = false; saveScenarios(); renderScenarios(); toast('Saved to your scenarios'); };
+    const ed = box.querySelector('#scEdit');
+    if (ed) ed.onclick = () => openScenario(scn, 'edit');
+    box.querySelectorAll('[data-step]').forEach(b => { b.onclick = () => { if (SX.revealed) playStep(Number(b.dataset.step)); }; });
+  }
+  // The card on the map: the question while you answer, then the answer step by step. In edit mode a slim banner.
+  function renderScenarioCard() {
+    const card = $('#scnCard'), ban = $('#scnBanner');
+    const scn = SX.open;
+    ban.hidden = SX.mode !== 'edit';
+    if (SX.mode === 'edit') {
+      ban.innerHTML = `Editing <b>${esc(scnTitle(scn))}</b> · ${SX.i === 0 ? 'the situation' : 'step ' + SX.i + ' of ' + scn.steps.length}<button id="scBanDone">Done</button>`;
+      ban.querySelector('#scBanDone').onclick = closeScenario;
+    }
+    card.hidden = SX.mode !== 'play';
+    document.body.classList.toggle('scn-play', SX.mode === 'play');
+    if (SX.mode !== 'play') return;
+    const n = scn.steps.length;
+    const step = SX.i > 0 ? scn.steps[SX.i - 1] : null;
+    card.innerHTML = `
+      <div class="sc-top"><span class="sc-kick">Scenario</span><button class="sc-x" title="Close the scenario and go back to your board">✕</button></div>
+      <h3>${esc(scnTitle(scn))}</h3>
+      ${scn.question ? `<p class="sc-q">${esc(scn.question)}</p>` : ''}
+      ${!SX.revealed ? '<p class="sc-hint">Move the pieces to show your answer.</p><div class="sc-row"><button class="sc-go" id="scReveal">Show answer</button></div>'
+        : n === 0 ? '<p class="sc-hint">This scenario has no answer steps yet.</p><div class="sc-row"><button id="scAgain">Again</button></div>'
+        : `<div class="sc-step">Step ${SX.i} of ${n}</div>${step && step.note ? `<p class="sc-note">${esc(step.note)}</p>` : ''}
+           <div class="sc-row"><button id="scPrev" ${SX.i <= 1 ? 'disabled' : ''}>◀</button>${SX.i < n ? '<button class="sc-go" id="scNext">Next ▶</button>' : '<button id="scAgain">Again</button>'}</div>
+           ${SX.tried && SX.tried.length ? '<p class="sc-hint">Dashed rings: your moves.</p>' : ''}`}`;
+    const on = (sel, fn) => { const b = card.querySelector(sel); if (b) b.onclick = fn; };
+    on('.sc-x', closeScenario);
+    on('#scReveal', playReveal);
+    on('#scNext', () => playStep(SX.i + 1));
+    on('#scPrev', () => playStep(SX.i - 1));
+    on('#scAgain', playAgain);
+  }
+
   // ---------- boot ----------
   let view;
   buildGame();
@@ -1900,7 +2241,15 @@
     closePop,
     iconSet: () => S.settings.iconSet || 'minimap',
     titleFor(m) { const t = markerTitle(m); return t.title + (t.sub ? ' · ' + t.sub : ''); },
-    moveHero(i, u, v) { S.heroes[i].u = u; S.heroes[i].v = v; drawHeroes(); },
+    // h: the upper floor (metres) the piece was dropped on in 3D, null for the street; left out on the flat map,
+    // where a piece on a bridge stays on it while the new spot still has that floor.
+    moveHero(i, u, v, h) {
+      const p = S.heroes[i];
+      p.u = u; p.v = v;
+      const f = h !== undefined ? h : view.floorFor(u, v, p.h);
+      if (f == null) delete p.h; else p.h = Math.round(f * 10) / 10;
+      drawHeroes();
+    },
     heroDropped(i) {
       // A hero covers the lane it was dropped nearest to (used for push windows).
       const h = S.heroes[i];
@@ -2021,6 +2370,7 @@
   document.addEventListener('pointerdown', e => { if (!e.target.closest('.pop') && !e.target.closest('#map')) closePop(); });
   document.addEventListener('keydown', e => {
     if (e.target.matches('input, select, textarea') || document.querySelector('dialog[open]')) return;
+    if (scenarioKey(e)) { e.preventDefault(); return; }
     const k = e.key;
     if (rtEdit && (e.ctrlKey || e.metaKey) && (k === 'z' || k === 'Z')) { e.preventDefault(); undoRoute(); return; }
     if (rtEdit && (k === 'Escape' || k === 'Enter')) { closePop(); endEdit(); return; }
@@ -2036,5 +2386,8 @@
   document.addEventListener('pointerdown', () => A.unlock(), { once: true });
   if ('speechSynthesis' in window) speechSynthesis.onvoiceschanged = () => {};
   window.addEventListener('beforeunload', () => autosave(true));
+  renderScenarios();
+  openSharedLink();
+  window.addEventListener('hashchange', openSharedLink);
   window.DLB_APP = S; // handy for debugging in the console
 })();

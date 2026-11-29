@@ -63,9 +63,8 @@ aside.right { border-left: 1px solid var(--ln); }
 
 .mapwrap { position: relative; overflow: hidden; background: radial-gradient(circle at 50% 45%, #0f1a22, #070b0f 75%); }
 #map { width: 100%; height: 100%; display: block; touch-action: none; user-select: none; position: relative; z-index: 1; }
-/* Holoboard 3D: the city canvas sits under the map overlay; in 3D the overlay's flat city plan is hidden. */
+/* Holoboard 3D: the city canvas sits under the map overlay (map.js fades the flat plan out over it). */
 .mapwrap > canvas.view3d { position: absolute; inset: 0; z-index: 0; display: none; }
-#map.in3d .L-bg { display: none; }
 #map.drawing { cursor: crosshair; }
 #map.panning { cursor: grabbing; }
 #map text { font-family: var(--ui); pointer-events: none; }
@@ -99,7 +98,7 @@ svg.box-glow .mk.k-crate use, svg.box-glow .mk.k-heavy_crate use, svg.box-glow .
 .dlg .field b { float: right; font-weight: 700; }
 .dlg .hint { font-size: 12.5px; color: var(--mu); margin: 4px 0 0; line-height: 1.45; }
 .hero text { pointer-events: none; }
-.zoom { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 4px; }
+.zoom { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 4px; z-index: 3; }
 .zoom button { min-width: 38px; min-height: 38px; border-radius: 9px; border: 1px solid var(--ln); background: color-mix(in srgb, var(--pn) 90%, transparent); font-weight: 700; }
 .zoom #z3d.on { color: #6fdcff; border-color: #2f7f99; }
 .nextup { position: absolute; top: 12px; right: 12px; width: 268px; z-index: 4; background: #0a1016f2; border: 2px solid var(--acc); border-radius: 16px; padding: 10px 12px 12px; box-shadow: 0 10px 28px #000a, inset 0 0 0 1px #ffffff10; }
@@ -150,7 +149,7 @@ body.pip { overflow-y: auto; background: #070b0f; padding: 0; }
 .tb.hk.live { border-color: var(--good); color: var(--good); }
 .hk-table td:first-child { white-space: nowrap; font-family: Consolas, monospace; }
 .hk-table .bad { color: var(--bad); }
-.godbanner { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); background: var(--god); color: #1a0b02; font-weight: 700; padding: 6px 14px; border-radius: 99px; font-size: 13px; }
+.godbanner { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); z-index: 3; background: var(--god); color: #1a0b02; font-weight: 700; padding: 6px 14px; border-radius: 99px; font-size: 13px; }
 
 .pop { position: absolute; z-index: 5; min-width: 210px; max-width: 280px; background: #0f161e; border: 1px solid var(--ln); border-radius: 12px; padding: 10px; box-shadow: 0 12px 30px #0009; }
 .pop h4 { margin: 0 0 2px; font: 700 15px var(--disp); }
@@ -257,7 +256,7 @@ body.has-plan .L-labels text { fill-opacity: .17; }
 
 /* Side tabs, collapsing sides and sections */
 .sidetabs { display: flex; gap: 4px; position: sticky; top: -12px; z-index: 2; background: #0b1117; margin: -12px -12px 0; padding: 8px 10px; border-bottom: 1px solid var(--ln); }
-.sidetabs button { flex: 1; min-height: 32px; border-radius: 9px; border: 1px solid var(--ln); background: var(--pn2); font-weight: 700; font-size: 13px; color: var(--mu); }
+.sidetabs button { flex: 1 1 auto; min-width: 0; padding: 0 6px; min-height: 32px; border-radius: 9px; border: 1px solid var(--ln); background: var(--pn2); font-weight: 700; font-size: 12.5px; color: var(--mu); white-space: nowrap; }
 .sidetabs button.on { color: var(--ink); border-color: var(--acc); background: #12222a; }
 .sidetabs .collapse { flex: 0 0 34px; color: var(--mu); }
 .sidetabs .cnt:not(:empty) { display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--acc); color: #04161b; font-size: 11px; }
@@ -349,3 +348,47 @@ body.shade-heights .cp-roofs, body.shade-heights .cp-tunnels { display: inline; 
 .rt-edit label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--mu); }
 .rt-edit input { min-height: 30px; }
 .rt-stats b { font-size: 16px; }
+.hero-stem { stroke-width: 1.6; stroke-opacity: 0.8; stroke-dasharray: 2 2; pointer-events: none; }
+.hero-up { pointer-events: none; }
+/* Scenario playback: move arrows and the ghosts of your own try */
+.move-arrow { stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.move-case { stroke: #05080b; stroke-opacity: .85; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.move-head { pointer-events: none; stroke: #05080b; stroke-width: 1; }
+.ghost { pointer-events: none; opacity: .75; }
+.ghost text { paint-order: stroke; stroke: #05080b; stroke-width: 3px; }
+/* Scenarios: the question card on the map (top left; Next Up is top right), the edit banner, the tab */
+.scncard { position: absolute; top: 12px; left: 12px; z-index: 4; width: 320px; max-width: calc(100% - 24px); background: #0a1016f2; border: 2px solid var(--amber); border-radius: 16px; padding: 10px 14px 12px; box-shadow: 0 10px 28px #000a, inset 0 0 0 1px #ffffff10; }
+.scncard .sc-top { display: flex; justify-content: space-between; align-items: center; }
+.scncard .sc-kick { font: 800 12px var(--disp); letter-spacing: .18em; color: var(--amber); text-transform: uppercase; }
+.scncard .sc-x { background: none; border: 0; color: var(--mu); font-size: 15px; min-width: 28px; min-height: 28px; border-radius: 8px; }
+.scncard .sc-x:hover { color: var(--ink); background: var(--pn2); }
+.scncard h3 { margin: 2px 0 4px; font: 800 17px var(--disp); line-height: 1.25; }
+.scncard .sc-q { margin: 0 0 8px; font-size: 14.5px; line-height: 1.45; white-space: pre-wrap; }
+.scncard .sc-hint { margin: 6px 0 0; font-size: 12.5px; color: var(--mu); }
+.scncard .sc-step { font-size: 12px; font-weight: 800; color: var(--amber); letter-spacing: .06em; text-transform: uppercase; margin-top: 4px; }
+.scncard .sc-note { margin: 4px 0 2px; font-size: 14px; line-height: 1.45; white-space: pre-wrap; }
+.scncard .sc-row { display: flex; gap: 6px; margin-top: 8px; }
+.scncard .sc-row button { min-height: 34px; min-width: 40px; border-radius: 9px; border: 1px solid var(--ln); background: var(--pn2); font-weight: 700; padding: 0 12px; }
+.scncard .sc-row button[disabled] { opacity: .35; }
+.scncard .sc-row .sc-go { flex: 1; background: var(--amber); color: #1a0f02; border-color: var(--amber); font-weight: 800; }
+.scnbanner { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); z-index: 4; display: flex; align-items: center; gap: 10px; background: #0a1016f0; border: 1px solid var(--amber); color: var(--ink); padding: 5px 6px 5px 14px; border-radius: 99px; font-size: 13px; white-space: nowrap; box-shadow: 0 6px 18px #0008; }
+.scnbanner[hidden] { display: none; }
+.scnbanner b { color: var(--amber); }
+body.scn-play .toasts { left: auto; right: 12px; top: auto; bottom: 62px; }
+.scnbanner button { min-height: 26px; border-radius: 99px; border: 0; background: var(--amber); color: #1a0f02; font-weight: 800; padding: 0 12px; }
+.scn-pane .field { display: grid; gap: 4px; font-size: 12.5px; color: var(--mu); }
+.scn-pane .field input, .scn-pane .field textarea { width: 100%; box-sizing: border-box; border-radius: 8px; border: 1px solid var(--ln); background: var(--bg); color: var(--ink); padding: 6px 8px; font-size: 13.5px; resize: vertical; }
+.scn-pane .hint { font-size: 12.5px; color: var(--mu); line-height: 1.45; margin: 0; }
+.scn-pane .sc-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: start; background: var(--pn2); border: 1px solid var(--ln); border-radius: 10px; padding: 8px; }
+.scn-pane .sc-name { display: grid; gap: 2px; min-width: 0; }
+.scn-pane .sc-name b { font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scn-pane .sc-name small { color: var(--mu); font-size: 11.5px; }
+.scn-pane .sc-name span { color: var(--mu); font-size: 12px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.scn-pane .sc-acts { display: grid; grid-template-columns: repeat(2, 30px); gap: 4px; }
+.scn-pane .sc-acts .btn { padding: 0; min-height: 28px; }
+.scn-pane .sc-play b { font-size: 14px; }
+.scn-pane .sc-play p { margin: 4px 0 0; color: var(--mu); white-space: pre-wrap; }
+.scn-pane .sc-stepnote { font-size: 12.5px; padding: 6px 8px; border-radius: 8px; border: 1px solid transparent; color: var(--mu); white-space: pre-wrap; }
+.scn-pane .sc-stepnote b { color: var(--amber); margin-right: 4px; }
+.scn-pane .sc-stepnote.on { border-color: var(--amber); color: var(--ink); background: #1a1408; }
+.scn-pane .rt-chip[disabled] { opacity: .35; }

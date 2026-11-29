@@ -51,10 +51,10 @@
   const OBJ =['guardian', 'walker', 'base_guardian', 'shrine', 'patron'];
   const TIMED = ['camp_small', 'camp_medium', 'camp_large', 'sinners', 'snack', 'crate', 'heavy_crate', 'buff_box'];
 
-  // 3D: the flat map hands over to the 3D camera below this view width (board units, ~165 m), and the camera tilts
-  // from straight down to TILT_MAX degrees as you zoom further in, fully tilted at TILT_FULL_M metres away.
-  const ENTER_W = 300, TILT_MAX = 50, TILT_FULL_M = 90, MIN_DIST_M = 18;
-  const K3 = 1.05;            // icon scale in 3D (screen pixels per icon unit): about the flat map's size at hand-over
+  // 3D zoom stages, as the map's view height in board units (see enter3d below): the flat map hands over to the
+  // model seen straight down at ENTER_W (~330 m), the minimap plan has faded out by FADE_W, the camera starts to tilt
+  // at TILT_W and is fully tilted (TILT_MAX degrees) at TILT_FULL_W (~45 m). MIN_SPAN_M: closest zoom.
+  const ENTER_W = 600, FADE_W = 420, TILT_W = 300, TILT_FULL_W = 82, TILT_MAX = 50, MIN_SPAN_M = 12;
 
   window.DLB_MAPVIEW = function (svg, api) {
     const MAP = window.DLB_MAP;
@@ -72,15 +72,13 @@
 
     // ---------- 3D ----------
     const v3 = window.HB3D && window.HB3D.available ? window.HB3D.create(svg.parentElement) : null;
-    let in3d = false, auto3d = true, manualTilt = false, yawOff = 0;
+    let in3d = false, auto3d = true, manualTilt = false, yawOff = 0, k3 = 1;
     const GAME_M = 0.0254;                                         // metres per game unit (marker and route heights)
     // Where a board point (u, v in 0..1) is drawn, in the SVG's own units: board units on the flat map (the viewBox
     // zooms), screen pixels in 3D (the viewBox is the screen). h = height in metres (default: the street). Third value
     // > 1 means behind the 3D camera.
     function P(u, v, h) { return in3d ? v3.project(u * 1000, v * 1000, h) : [X(u), Y(v), 0]; }
-    const ik = () => (in3d ? K3 : iconK);
-    // A real distance in board units at a point, in SVG units.
-    const uw = (units, u, v) => (in3d ? units * v3.pxPerUnit(u * 1000, v * 1000) : units);
+    const ik = () => (in3d ? k3 : iconK);
     const mh = m => (m.z != null ? m.z * GAME_M : undefined);       // a marker's height in metres, if known
     // A polyline of board points [u, v, zGame?] as SVG path data. In 3D it follows the street (or the given heights)
     // and breaks where it goes behind the camera.
@@ -106,6 +104,41 @@
         }
       }
       return d || 'M0,0';
+    }
+    // A band of real width (board units) along a polyline of board points [u, v, zGame?]: a wide stroke on the flat
+    // map; in 3D a ribbon lying on the street, so it narrows with distance like the street does (a stroke of one
+    // width would cover the whole screen near the camera). attrs use stroke/stroke-opacity in both.
+    function groundBand(parent, pts, width, attrs) {
+      if (!in3d) return el('path', Object.assign({ d: line(pts), fill: 'none', 'stroke-width': width.toFixed(1) }, attrs), parent);
+      const hw = width / 2, S = [];
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i], ha = a[2] != null ? a[2] * GAME_M : null;
+        if (i === 0) { S.push([a[0] * 1000, a[1] * 1000, ha]); continue; }
+        const b = pts[i - 1], hb = b[2] != null ? b[2] * GAME_M : null;
+        const steps = Math.max(1, Math.ceil(Math.hypot(a[0] - b[0], a[1] - b[1]) * 1000 / 4));
+        for (let k = 1; k <= steps; k++) {
+          const f = k / steps;
+          S.push([(b[0] + (a[0] - b[0]) * f) * 1000, (b[1] + (a[1] - b[1]) * f) * 1000, ha != null && hb != null ? hb + (ha - hb) * f : null]);
+        }
+      }
+      let d = '', L1 = [], R1 = [];
+      const flush = () => {
+        if (L1.length > 1) d += 'M' + L1.concat(R1.reverse()).map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join('L') + 'Z';
+        L1 = []; R1 = [];
+      };
+      for (let i = 0; i < S.length; i++) {
+        const p = S[i], q0 = S[Math.max(0, i - 1)], q1 = S[Math.min(S.length - 1, i + 1)];
+        let tx = q1[0] - q0[0], ty = q1[1] - q0[1];
+        const tl = Math.hypot(tx, ty) || 1; tx /= tl; ty /= tl;
+        const h = (p[2] ?? v3.groundAt(p[0], p[1])) + 0.25;
+        const l = v3.project(p[0] - ty * hw, p[1] + tx * hw, h), r = v3.project(p[0] + ty * hw, p[1] - tx * hw, h);
+        if (l[2] > 1 || r[2] > 1) { flush(); continue; }
+        L1.push(l); R1.push(r);
+      }
+      flush();
+      const at = Object.assign({}, attrs, { d: d || 'M0,0', fill: attrs.stroke, 'fill-opacity': attrs['stroke-opacity'] ?? 1, stroke: 'none' });
+      delete at['stroke-opacity']; delete at['stroke-linecap']; delete at['stroke-linejoin'];
+      return el('path', at, parent);
     }
     // A circle of real size (radius in board units) around a board point: a circle on the flat map, a ring lying on
     // the street in 3D.
@@ -192,15 +225,15 @@
       '<marker id="tparrow" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0L10,5L0,10z" fill="#9d86c9" fill-opacity=".55"/></marker>');
     const root = el('g', {}, svg);
     const L = {};
-    for (const name of ['bg', 'labels', 'roads', 'push', 'zips', 'tele', 'routes', 'ground', 'mid', 'obj', 'rings', 'troops', 'fronts', 'draw', 'heroes', 'pings']) L[name] = el('g', { class: 'L-' + name }, root);
+    for (const name of ['bg', 'labels', 'roads', 'push', 'zips', 'tele', 'routes', 'ground', 'mid', 'obj', 'rings', 'troops', 'fronts', 'draw', 'moves', 'heroes', 'pings']) L[name] = el('g', { class: 'L-' + name }, root);
     view.layers = L;
 
     let markerEls = new Map();
     let iconK = 1;
 
     function buildStatic() {
-      L.bg.innerHTML = '';
       if (!in3d) {
+        L.bg.innerHTML = '';
         el('rect', { x: -500, y: -500, width: 2000, height: 2000, fill: 'url(#grid)', class: 'bg-grid' }, L.bg);
         if (api.bgImage && api.bgImage()) {
           const b = api.bgImage();
@@ -247,9 +280,10 @@
         const color = (G.lanes[l.key] || {}).color || l.color;
         // Without the city plan the lane is drawn as a road; with it, only a street-wide tint (about 9 m) so the real
         // street and the buildings beside it stay visible.
-        const mid = l.path[Math.floor(l.path.length / 2)];
-        el('path', { d, fill: 'none', stroke: color, 'stroke-opacity': 0.22, 'stroke-width': uw(30, mid[0], mid[1]).toFixed(1), 'stroke-linejoin': 'round', 'stroke-linecap': 'round', class: 'lane-road' }, L.roads);
-        el('path', { d, fill: 'none', stroke: '#141d26', 'stroke-width': uw(22, mid[0], mid[1]).toFixed(1), 'stroke-linejoin': 'round', 'stroke-linecap': 'round', class: 'lane-road' }, L.roads);
+        if (!in3d || !document.body.classList.contains('has-plan')) {
+          groundBand(L.roads, l.path, 30, { stroke: color, 'stroke-opacity': 0.22, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', class: 'lane-road' });
+          groundBand(L.roads, l.path, 22, { stroke: '#141d26', 'stroke-linejoin': 'round', 'stroke-linecap': 'round', class: 'lane-road' });
+        }
         el('path', { d, fill: 'none', stroke: color, class: 'lane-center' }, L.roads);
       }
       for (const z of MAP.ziplines) {
@@ -488,22 +522,37 @@
         if (!h.ring || h.dead) return;
         const color = G.teams[h.team].color;
         const r = view.metersToMap(h.ring);
-        ring(L.heroes, h.u, h.v, r, { class: 'hero-ring', fill: color, 'fill-opacity': 0.06, stroke: color, 'stroke-opacity': 0.85, 'stroke-width': 1.6, 'stroke-dasharray': '6 4' });
-        const top = ringTop(h.u, h.v, r);
+        const hh = h.h != null && in3d ? h.h + 0.2 : undefined;            // up on a bridge: the circle is at its height
+        ring(L.heroes, h.u, h.v, r, { class: 'hero-ring', fill: color, 'fill-opacity': 0.06, stroke: color, 'stroke-opacity': 0.85, 'stroke-width': 1.6, 'stroke-dasharray': '6 4' }, hh);
+        const top = ringTop(h.u, h.v, r, hh);
         if (top[2] > 1) return;
-        const lab = el('text', { class: 'hero-ring-label', x: top[0].toFixed(1), y: (top[1] - 3 * (in3d ? 1 : 1)).toFixed(1), 'text-anchor': 'middle', 'font-size': (11 * k).toFixed(1), 'font-weight': 800, fill: color, stroke: '#05080b', 'stroke-width': 3 * k, 'paint-order': 'stroke' }, L.heroes);
+        const lab = el('text', { class: 'hero-ring-label', x: top[0].toFixed(1), y: (top[1] - 3).toFixed(1), 'text-anchor': 'middle', 'font-size': (11 * k).toFixed(1), 'font-weight': 800, fill: color, stroke: '#05080b', 'stroke-width': 3 * k, 'paint-order': 'stroke' }, L.heroes);
         lab.textContent = h.ring + ' m';
       });
       heroes.forEach((h, i) => {
         const team = G.teams[h.team];
         const g = el('g', { class: 'hero', 'data-hero': i, style: 'cursor:grab' }, L.heroes);
-        place(g, h.u, h.v, undefined, k);
+        place(g, h.u, h.v, h.h ?? undefined, k);
+        // Up on a bridge or a roof: in 3D a thin line down to the street under it, on the flat map a small mark.
+        const steep = in3d && v3.getView().tilt > 12;          // tilted enough for a line down to the street to read
+        if (h.h != null && steep) {
+          const a = P(h.u, h.v), b = P(h.u, h.v, h.h);
+          if (a[2] <= 1 && b[2] <= 1) L.heroes.insertBefore(el('line', { x1: a[0].toFixed(1), y1: a[1].toFixed(1), x2: b[0].toFixed(1), y2: b[1].toFixed(1), class: 'hero-stem', stroke: team.color }), g);
+        }
         el('circle', { r: 15, fill: '#05080b', opacity: 0.5, cy: 1.5 }, g);
         el('circle', { r: 13.5, fill: h.dead ? '#59636e' : team.color, stroke: i === selected ? '#ffffff' : '#05080b', 'stroke-width': i === selected ? 3.2 : 2 }, g);
         const t = el('text', { y: 4, 'text-anchor': 'middle', 'font-size': 10.5, 'font-weight': 900, fill: team.ink }, g);
         t.textContent = abbr(h.name);
         const n = el('text', { y: 25, 'text-anchor': 'middle', 'font-size': 9.5, 'font-weight': 700, fill: '#fff', stroke: '#05080b', 'stroke-width': 3, 'paint-order': 'stroke' }, g);
         n.textContent = h.name;
+        if (h.h != null && !steep) {
+          const up = el('g', { class: 'hero-up', transform: 'translate(12,-12)' }, g);
+          el('circle', { r: 6.5, fill: '#05080b', stroke: team.color, 'stroke-width': 1.5 }, up);
+          el('path', { d: 'M-3.2,1.8L0,-2.4L3.2,1.8Z', fill: '#fff' }, up);
+          const tip = el('title', {}, g);
+          const above = v3 ? h.h - v3.groundAt(h.u * 1000, h.v * 1000) : NaN;
+          tip.textContent = 'Up on a bridge or roof' + (Number.isFinite(above) ? ' (' + Math.round(above) + ' m above the street)' : '');
+        }
         if (h.dead) {
           el('path', { d: 'M-8,-8L8,8M8,-8L-8,8', stroke: '#fff', 'stroke-width': 3 }, g);
           // Respawn countdown above the token.
@@ -585,8 +634,7 @@
         // How far the lane is pushed: each team's colour from its own base up to where the waves meet.
         for (const [team, s0, s1] of [['amber', 0, fronts[key]], ['sapphire', fronts[key], 1]]) {
           if (Math.abs(s1 - s0) < 0.002) continue;
-          const pts = view.laneSubPath(key, s0, s1), mid = pts[Math.floor(pts.length / 2)];
-          el('path', { d: line(pts), fill: 'none', stroke: pushColor(team, key), 'stroke-opacity': 0.3, 'stroke-width': Math.max(2, uw(7, mid[0], mid[1])).toFixed(1), 'stroke-linecap': 'butt', 'stroke-linejoin': 'round' }, L.push);
+          groundBand(L.push, view.laneSubPath(key, s0, s1), 7, { stroke: pushColor(team, key), 'stroke-opacity': 0.3, 'stroke-linecap': 'butt', 'stroke-linejoin': 'round' });
         }
         const [fx, fy, fz] = P(u, v);
         // Troopers held at the front, when set in the lane editor.
@@ -701,15 +749,26 @@
     view.has3d = () => !!v3;
     view._v3 = v3;                                   // the 3D camera, for tests (tools/board_shot.js)
 
-    // Metres from the camera that show `w` board units across the map's height (the flat map's square viewBox is
-    // fitted to the height of the window).
-    const distForH = h => (v3 ? h * window.HB3D.UNIT_M / (2 * Math.tan(v3.camera.fov * Math.PI / 360)) : 0);
-    const ENTER_DIST = () => distForH(ENTER_W);
-    const tiltFor = dist => {
-      const f = Math.max(0, Math.min(1, (ENTER_DIST() - dist) / (ENTER_DIST() - TILT_FULL_M)));
+    // The 3D view's zoom is its span: metres of ground shown top to bottom (the flat map's square viewBox is fitted
+    // to the window's height, so a viewBox of h board units shows h * UNIT_M metres). Stages as you zoom in:
+    //   above ENTER_W:      the flat map (minimap plan, calm).
+    //   ENTER_W .. FADE_W:  the model seen straight down, cut at head height (a floor plan with obstacles, round tanks,
+    //                       ghosted bridges), with the minimap plan fading out over it.
+    //   below TILT_W:       the camera tilts, fully at TILT_FULL_W.
+    const UNIT_M = window.HB3D ? window.HB3D.UNIT_M : 0.5462;
+    const spanOf = h => h * UNIT_M;
+    const tiltFor = span => {
+      const f = Math.max(0, Math.min(1, (spanOf(TILT_W) - span) / (spanOf(TILT_W) - spanOf(TILT_FULL_W))));
       return TILT_MAX * f * f * (3 - 2 * f);
     };
-    function enter3d(cu, cv, dist) {
+    // Icons keep the flat map's size rule (screen size grows only slightly as you zoom in), so nothing jumps at the
+    // hand-over.
+    function set3dIconK() {
+      const h = v3.getView().span / UNIT_M;
+      iconK = Math.pow(Math.min(1, h / 1000), 0.95);
+      k3 = iconK * v3.size()[1] / h;
+    }
+    function enter3d(cu, cv, span) {
       in3d = true;
       manualTilt = false;
       svg.classList.add('in3d');
@@ -717,8 +776,8 @@
       const [W, H] = v3.size();
       svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
       svg.setAttribute('preserveAspectRatio', 'none');
-      v3.setView({ u: cu * 1000, v: cv * 1000, dist, tilt: tiltFor(dist), yaw: (flip ? 180 : 0) + yawOff });
-      iconK = Math.pow(Math.min(1, v3.visibleWidth() / 1000), 0.95);
+      v3.setView({ u: cu * 1000, v: cv * 1000, span, tilt: tiltFor(span), yaw: (flip ? 180 : 0) + yawOff });
+      set3dIconK();
       api.redrawScaled();
     }
     function exit3d() {
@@ -727,8 +786,11 @@
       in3d = false;
       svg.classList.remove('in3d');
       svg.removeAttribute('preserveAspectRatio');
+      L.bg.removeAttribute('transform');
+      L.bg.removeAttribute('opacity');
+      L.bg.style.display = '';
       v3.show(false);
-      const h = Math.max(ENTER_W * 1.02, s.dist / distForH(1));
+      const h = Math.max(ENTER_W * 1.02, s.span / UNIT_M);
       const cx = X(s.u / 1000), cy = Y(s.v / 1000);
       vb = { x: cx - h / 2, y: cy - h / 2, w: h, h };
       iconK = -1;                                   // force a redraw at the flat map's scale
@@ -739,12 +801,28 @@
       auto3d = on;
       if (!on) exit3d();
     };
+    // In 3D, while the camera still looks straight down, the flat map's minimap plan is laid over the model (an
+    // affine fit of the projection, exact enough with the near-flat lens) and fades out as you zoom in.
+    function placePlan() {
+      const s = v3.getView();
+      const fade = Math.max(0, Math.min(1, (s.span - spanOf(FADE_W)) / (spanOf(ENTER_W) - spanOf(FADE_W))));
+      if (fade <= 0 || s.tilt > 1) { L.bg.style.display = 'none'; return; }
+      L.bg.style.display = '';
+      const h = v3.groundAt(s.u, s.v);
+      const pr = (x, y) => { const [u, v] = toUV(x, y); return v3.project(u * 1000, v * 1000, h); };
+      const p0 = pr(500, 500), p1 = pr(600, 500), p2 = pr(500, 600);
+      const a = (p1[0] - p0[0]) / 100, b = (p1[1] - p0[1]) / 100, c = (p2[0] - p0[0]) / 100, d = (p2[1] - p0[1]) / 100;
+      L.bg.setAttribute('transform', `matrix(${a},${b},${c},${d},${p0[0] - 500 * a - 500 * c},${p0[1] - 500 * b - 500 * d})`);
+      L.bg.setAttribute('opacity', fade.toFixed(3));
+    }
     // Everything placed on the board, again: after a 3D camera move, or switching between flat and 3D.
     function reprojectAll() {
       buildStatic();
+      if (in3d) placePlan();
       drawRoutes();
       api.redrawScaled();                                           // heroes and lane fronts
       view.drawDrawings(lastDrawings);
+      if (lastMoves) view.drawMoves(lastMoves[0], lastMoves[1]);
       if (lastTroops) view.drawTroops(lastTroops[0], lastTroops[1], lastTroops[2]);
       if (lastRange) view.drawRange(lastRange[0], lastRange[1]); else view.drawRange(null);
       drawHighlight();
@@ -755,24 +833,27 @@
       if (!in3d) return;
       const [W, H] = v3.size();
       svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
-      iconK = Math.pow(Math.min(1, v3.visibleWidth() / 1000), 0.95);
+      set3dIconK();
       reprojectAll();
     });
     // 3D camera moves: zoom keeps the point under the cursor still; zooming out past the hand-over goes back to flat.
     function zoom3d(factor, sx, sy) {
       const s = v3.getView();
-      const dist = Math.max(MIN_DIST_M, s.dist * factor);
-      if (auto3d && dist > ENTER_DIST() * 1.03) {
-        v3.setView({ dist: ENTER_DIST() * 1.03 });
+      const span = Math.max(MIN_SPAN_M, s.span * factor);
+      if (auto3d && span > spanOf(ENTER_W) * 1.02) {
+        v3.setView({ span: spanOf(ENTER_W) * 1.02 });
         exit3d();
         return;
       }
-      const before = sx == null ? null : v3.unproject(sx, sy);
-      v3.setView({ dist, tilt: manualTilt ? s.tilt : tiltFor(dist) });
+      const before = sx == null ? null : v3.unproject(sx, sy, true);
+      v3.setView({ span, tilt: manualTilt ? s.tilt : tiltFor(span) });
       if (before) {
-        const after = v3.unproject(sx, sy);
-        const now = v3.getView();
-        v3.setView({ u: now.u + before[0] - after[0], v: now.v + before[1] - after[1] });
+        for (let i = 0; i < 3; i++) {                               // the camera height follows the street: refine
+          const after = v3.unproject(sx, sy, true);
+          if (Math.hypot(before[0] - after[0], before[1] - after[1]) < 0.02) break;
+          const now = v3.getView();
+          v3.setView({ u: now.u + before[0] - after[0], v: now.v + before[1] - after[1] });
+        }
       }
     }
     // Show a board area (u, v in 0..1): the flat map or the 3D camera, whichever fits that size.
@@ -780,9 +861,9 @@
       const size = Math.max(minSize, u1 - u0 + 2 * pad, v1 - v0 + 2 * pad) * 1000;
       const cu = (u0 + u1) / 2, cv = (v0 + v1) / 2;
       if (v3 && auto3d && size < ENTER_W) {
-        const dist = Math.max(MIN_DIST_M, distForH(size));
-        if (!in3d) enter3d(cu, cv, dist);
-        else v3.setView({ u: cu * 1000, v: cv * 1000, dist, tilt: manualTilt ? v3.getView().tilt : tiltFor(dist) });
+        const span = Math.max(MIN_SPAN_M, spanOf(size));
+        if (!in3d) enter3d(cu, cv, span);
+        else v3.setView({ u: cu * 1000, v: cv * 1000, span, tilt: manualTilt ? v3.getView().tilt : tiltFor(span) });
         return;
       }
       exit3d();
@@ -803,7 +884,7 @@
         const f = nw / vb.w;
         const nx = cx - (cx - vb.x) * f, ny = cy - (cy - vb.y) * f;
         const [cu, cv] = toUV(nx + nw / 2, ny + nw / 2);
-        enter3d(cu, cv, distForH(nw));
+        enter3d(cu, cv, spanOf(nw));
         return;
       }
       const f = nw / vb.w;
@@ -818,12 +899,24 @@
     view.svgPoint = svgPoint;
     // The board point (u, v in 0..1) under a pointer event: the flat map's coordinates, or the street under the cursor in 3D.
     function pointUV(evt) {
-      if (!in3d) { const p = svgPoint(evt); return toUV(p.x, p.y); }
+      if (!in3d) { const p = svgPoint(evt); return [...toUV(p.x, p.y), undefined]; }
       const r = svg.getBoundingClientRect();
-      const [u, v] = v3.unproject(evt.clientX - r.left, evt.clientY - r.top);
-      return [u / 1000, v / 1000];
+      const [u, v, h] = v3.unproject(evt.clientX - r.left, evt.clientY - r.top);
+      return [u / 1000, v / 1000, h];
     }
     view.pointUV = pointUV;
+    // Moving a hero on the flat map: keep its upper floor (a bridge) if the new spot has one at about that height.
+    // The upper floor (bridge, balcony, walkable roof) at a spot, in metres, or null: for the hero menu's level choice.
+    view.upperAt = function (u, v) {
+      if (!v3) return null;
+      const t = v3.topAt(u * 1000, v * 1000);
+      return Number.isFinite(t) ? t : null;
+    };
+    view.floorFor = function (u, v, h) {
+      if (h == null || !v3) return null;
+      const t = v3.topAt(u * 1000, v * 1000);
+      return Number.isFinite(t) && Math.abs(t - h) < 1.5 ? t : null;
+    };
     view.screenOf = function (u, v) {
       if (in3d) { const r = svg.getBoundingClientRect(); const s = v3.project(u * 1000, v * 1000); return [s[0] + r.left, s[1] + r.top]; }
       const p = svg.createSVGPoint();
@@ -881,7 +974,7 @@
       if (drag.type === 'pan3') {
         if (Math.abs(e.clientX - drag.sx) + Math.abs(e.clientY - drag.sy) > 3) drag.moved = true;
         const r = svg.getBoundingClientRect();
-        const now = v3.unproject(e.clientX - r.left, e.clientY - r.top);
+        const now = v3.unproject(e.clientX - r.left, e.clientY - r.top, true);
         const s = v3.getView();
         v3.setView({ u: s.u + drag.grab[0] * 1000 - now[0], v: s.v + drag.grab[1] * 1000 - now[1] });
         return;
@@ -898,9 +991,9 @@
       }
       if (Math.hypot(p.x - drag.start.x, p.y - drag.start.y) > (in3d ? 3 : 3 * (vb.w / 1000))) drag.moved = true;
       if (!drag.moved) return;
-      const [u, v] = pointUV(e);
+      const [u, v, fh] = pointUV(e);
       if (drag.type === 'rtpt') api.routePointMove(drag.i, u, v, false);
-      else if (drag.type === 'hero') api.moveHero(drag.i, u, v);
+      else if (drag.type === 'hero') api.moveHero(drag.i, u, v, fh);
       else if (drag.type === 'front') api.moveFront(drag.lane, view.projectToLane(drag.lane, u, v).s);
       else if (drag.type === 'marker' && drag.god) {
         const r = markerEls.get(drag.id);
@@ -944,6 +1037,85 @@
       if (heroEl) { api.heroContext(Number(heroEl.dataset.hero), e); return; }
       api.contextMenu(u, v, e);
     });
+
+    // ---------- camera (scenarios save one per step and glide between them) ----------
+    // { u, v: the centre (0..1), w: board units shown top to bottom, tilt, yaw: the 3D camera's (degrees, yaw
+    // north-up = 0, flip included) }. Flat map: no tilt or yaw.
+    view.camera = function () {
+      if (in3d) { const s = v3.getView(); return { u: s.u / 1000, v: s.v / 1000, w: s.span / UNIT_M, tilt: s.tilt, yaw: s.yaw }; }
+      const [u, v] = toUV(vb.x + vb.w / 2, vb.y + vb.h / 2);
+      return { u, v, w: vb.w, tilt: 0, yaw: flip ? 180 : 0 };          // looking straight down, the way the flip faces
+    };
+    // Show a saved camera: 3D when it is closer than the hand-over and the model is here (tilt and turn as saved),
+    // else the flat map at that centre and size.
+    view.setCamera = function (c) {
+      if (!c) return;
+      if (v3 && auto3d && c.w < ENTER_W) {
+        const span = Math.max(MIN_SPAN_M, spanOf(c.w));
+        const auto = tiltFor(span);
+        const tilt = c.tilt != null ? c.tilt : auto;
+        const yaw = c.yaw != null ? c.yaw : (flip ? 180 : 0) + yawOff;
+        if (!in3d) enter3d(c.u, c.v, span);
+        manualTilt = Math.abs(tilt - auto) > 0.5;
+        yawOff = yaw - (flip ? 180 : 0);
+        v3.setView({ u: c.u * 1000, v: c.v * 1000, span, tilt, yaw });
+        return;
+      }
+      exit3d();
+      const w = Math.max(120, Math.min(1400, c.w));
+      vb = { x: X(c.u) - w / 2, y: Y(c.v) - w / 2, w, h: w };
+      applyVB();
+    };
+
+    // ---------- scenario moves: arrows from where each hero was to where it goes, and ghosts of your own try ----------
+    let lastMoves = null;
+    view.drawMoves = function (moves, ghosts) {
+      lastMoves = moves || ghosts ? [moves || [], ghosts || []] : null;
+      L.moves.innerHTML = '';
+      if (!lastMoves) return;
+      const G = GAME(), k = ik();
+      for (const m of lastMoves[0]) {
+        const color = G.teams[m.team] ? G.teams[m.team].color : '#fff';
+        // On screen: a straight line on the flat map; in 3D a low arc between the two spots at their own heights (street
+        // or upper floor), so it never dips into the street under a bridge.
+        const pts = [];
+        if (!in3d) pts.push(P(m.from[0], m.from[1]), P(m.to[0], m.to[1]));
+        else {
+          const ha = m.from[2] ?? v3.groundAt(m.from[0] * 1000, m.from[1] * 1000), hb = m.to[2] ?? v3.groundAt(m.to[0] * 1000, m.to[1] * 1000);
+          const lift = Math.min(8, 0.18 * Math.hypot(m.to[0] - m.from[0], m.to[1] - m.from[1]) * 1000 * UNIT_M);
+          for (let i = 0; i <= 24; i++) {
+            const f = i / 24;
+            pts.push(P(m.from[0] + (m.to[0] - m.from[0]) * f, m.from[1] + (m.to[1] - m.from[1]) * f, ha + (hb - ha) * f + 0.6 + lift * 4 * f * (1 - f)));
+          }
+        }
+        if (pts.some(p => p[2] > 1)) continue;
+        // The head stops just short of the piece's token, so both stay readable.
+        const kk = Math.max(0.8, k), R = 17 * kk, s = 15 * kk, w = 3.2 * kk;
+        const tipEnd = pts[pts.length - 1];
+        let j = pts.length - 1;
+        while (j > 0 && Math.hypot(pts[j][0] - tipEnd[0], pts[j][1] - tipEnd[1]) < R + s) j--;
+        let dx = tipEnd[0] - pts[j][0], dy = tipEnd[1] - pts[j][1];
+        const len = Math.hypot(dx, dy);
+        if (len < R + s + 2) continue;                                // too short on screen to draw
+        dx /= len; dy /= len;
+        const tip = [tipEnd[0] - dx * R, tipEnd[1] - dy * R], base = [tip[0] - dx * s, tip[1] - dy * s];
+        const d = 'M' + pts.slice(0, j + 1).concat([base]).map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join('L');
+        el('path', { d, class: 'move-case', fill: 'none', 'stroke-width': (w + 3).toFixed(1) }, L.moves);
+        el('path', { d, class: 'move-arrow', fill: 'none', stroke: color, 'stroke-width': w.toFixed(1) }, L.moves);
+        const n = [-dy * s * 0.62, dx * s * 0.62];
+        el('path', { d: `M${tip[0].toFixed(1)},${tip[1].toFixed(1)}L${(base[0] + n[0]).toFixed(1)},${(base[1] + n[1]).toFixed(1)}L${(base[0] - n[0]).toFixed(1)},${(base[1] - n[1]).toFixed(1)}Z`, class: 'move-head', fill: color }, L.moves);
+      }
+      for (const g of lastMoves[1]) {
+        const color = G.teams[g.team] ? G.teams[g.team].color : '#fff';
+        const e = el('g', { class: 'ghost' }, L.moves);
+        place(e, g.u, g.v, g.h ?? undefined, k);
+        el('circle', { r: 13.5, fill: 'none', stroke: color, 'stroke-width': 2.2, 'stroke-dasharray': '4 3' }, e);
+        const t = el('text', { y: 4, 'text-anchor': 'middle', 'font-size': 9.5, 'font-weight': 800, fill: color }, e);
+        t.textContent = abbr(g.name || '');
+        const tip = el('title', {}, e);
+        tip.textContent = 'Your move: ' + (g.name || '');
+      }
+    };
 
     view.setFlip = function (f) {
       flip = f;
