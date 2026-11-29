@@ -1500,6 +1500,7 @@
       <details class="help" open><summary>3. Reading the map</summary>
       <ul class="help">
         <li>Building outlines follow the game's own minimap, at true scale, plus the free-standing pillars and blocks it leaves out. <b>Slate</b> is walls, buildings and solid blocks. <b>Warm brown</b> is inside a building: a roofed space with walls around it. <b>Dark blue-grey</b> is outside: streets, alleys, yards, and awnings or bridges over them. A short <b>sand-coloured line</b> marks a doorway into a building. The <b>purple</b> room is the steam room that hides you and muffles sound.</li>
+        <li><b>3D</b> (when the city model is built on this PC): zoom in on a lane and the board tilts into a 3D city. Roofs and upper floors near where you look are cut away (a faint glow shows them) so you can see the street and move heroes anywhere. Drag to pan, wheel to zoom, Shift-drag or middle-drag to turn and tilt; zoom out to go back to the flat map. The <b>3D</b> button by the zoom buttons switches it off or on.</li>
         <li>Indoor areas and doorways are worked out from the game's files, so an odd spot can read wrong, and ways in through a window or from a roof, or openings wider than 6 m, aren't marked as doorways. Both can be switched off in <b>Layers</b>, which also has a faint tint for upper floors and below-street areas.</li>
         <li>Each lane has two lines on the game's own curves: the thin one is its <b>zipline</b>, the soft band is the <b>street the troopers walk</b>. The band shows how far each side has pushed (your push in the lane's colour, theirs in red, like the in-game map), and the crossed swords are where the waves meet.</li>
         <li>Icons follow the in-game minimap. Your structures are lane-coloured, enemy ones red. Sinner's Sacrifice is electric cyan. Faded icons aren't up yet, and boxes and healing bats stay grey until they spawn.</li>
@@ -1932,6 +1933,7 @@
     redrawScaled() { if (!view) return; if (S.heroes) drawHeroes(); if (S.fronts && S.match) { view.drawFronts(S.fronts, S.laneStates); } },
   });
   applySides();
+  window.DLB_VIEW = view;            // for tools/board_shot.js and the desktop app
   computeGuardians();
   for (const l of DLB_MAP.lanes) { S.fronts[l.key] = 0.5; S.laneStates[l.key] = { mode: 'even', team: 'amber' }; }
   resetLaneTroops();
@@ -2002,6 +2004,16 @@
   $('#zIn').onclick = () => view.zoomAt(1 / 1.3);
   $('#zOut').onclick = () => view.zoomAt(1.3);
   $('#zFit').onclick = () => view.fit();
+  // Holoboard 3D: only when the city model is on this PC. On by default; the choice is remembered on this PC.
+  if (view.has3d()) {
+    const b3 = $('#z3d');
+    let on3d = true;
+    try { on3d = localStorage.getItem('dlb.3d') !== 'off'; } catch (e) { /* storage blocked: keep the default */ }
+    const set3d = on => { on3d = on; view.set3d(on); b3.classList.toggle('on', on); try { localStorage.setItem('dlb.3d', on ? 'on' : 'off'); } catch (e) { /* not saved */ } };
+    b3.hidden = false;
+    set3d(on3d);
+    b3.onclick = () => set3d(!on3d);
+  }
   $('#btnResetHeroes').onclick = () => { resetHeroes(true); (S.selHero = -1, drawHeroes()); renderLineup(); autosave(true); };
   $('#lineup').addEventListener('click', e => { const b = e.target.closest('[data-i]'); if (b) heroClick(Number(b.dataset.i)); });
   $('#lineup').addEventListener('dblclick', e => { const b = e.target.closest('[data-i]'); if (b) heroDbl(Number(b.dataset.i)); });

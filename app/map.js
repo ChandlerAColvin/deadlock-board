@@ -1,4 +1,7 @@
 // Deadlock Board map: draws the map in SVG and handles zoom, pan, dragging and drawing.
+// Holoboard 3D: when the city model is on this PC (app/view3d.js), zooming in past a lane-sized view switches to a
+// 3D camera over the model. Everything on the board is then placed through P() (the 3D camera's projection) instead
+// of the flat map's X()/Y(), in screen pixels, at its real height, and redrawn whenever the camera moves.
 (function () {
   'use strict';
   const NS = 'http://www.w3.org/2000/svg';
@@ -48,6 +51,11 @@
   const OBJ =['guardian', 'walker', 'base_guardian', 'shrine', 'patron'];
   const TIMED = ['camp_small', 'camp_medium', 'camp_large', 'sinners', 'snack', 'crate', 'heavy_crate', 'buff_box'];
 
+  // 3D: the flat map hands over to the 3D camera below this view width (board units, ~165 m), and the camera tilts
+  // from straight down to TILT_MAX degrees as you zoom further in, fully tilted at TILT_FULL_M metres away.
+  const ENTER_W = 300, TILT_MAX = 50, TILT_FULL_M = 90, MIN_DIST_M = 18;
+  const K3 = 1.05;            // icon scale in 3D (screen pixels per icon unit): about the flat map's size at hand-over
+
   window.DLB_MAPVIEW = function (svg, api) {
     const MAP = window.DLB_MAP;
     const GAME = () => api.game();
@@ -61,6 +69,62 @@
     const toUV = (x, y) => [flip ? 1 - x / 1000 : x / 1000, flip ? 1 - y / 1000 : y / 1000];
     const unitsPerMeter = () => 1000 / (MAP.worldUnitsPerU * GAME().metersPerWorldUnit);
     view.metersToMap = m => m * unitsPerMeter();
+
+    // ---------- 3D ----------
+    const v3 = window.HB3D && window.HB3D.available ? window.HB3D.create(svg.parentElement) : null;
+    let in3d = false, auto3d = true, manualTilt = false, yawOff = 0;
+    const GAME_M = 0.0254;                                         // metres per game unit (marker and route heights)
+    // Where a board point (u, v in 0..1) is drawn, in the SVG's own units: board units on the flat map (the viewBox
+    // zooms), screen pixels in 3D (the viewBox is the screen). h = height in metres (default: the street). Third value
+    // > 1 means behind the 3D camera.
+    function P(u, v, h) { return in3d ? v3.project(u * 1000, v * 1000, h) : [X(u), Y(v), 0]; }
+    const ik = () => (in3d ? K3 : iconK);
+    // A real distance in board units at a point, in SVG units.
+    const uw = (units, u, v) => (in3d ? units * v3.pxPerUnit(u * 1000, v * 1000) : units);
+    const mh = m => (m.z != null ? m.z * GAME_M : undefined);       // a marker's height in metres, if known
+    // A polyline of board points [u, v, zGame?] as SVG path data. In 3D it follows the street (or the given heights)
+    // and breaks where it goes behind the camera.
+    function line(pts) {
+      if (!in3d) return 'M' + pts.map(p => X(p[0]).toFixed(1) + ',' + Y(p[1]).toFixed(1)).join('L');
+      let d = '', pen = false;
+      const put = (u, v, h) => {
+        const s = v3.project(u * 1000, v * 1000, h);
+        if (s[2] > 1) { pen = false; return; }
+        d += (pen ? 'L' : 'M') + s[0].toFixed(1) + ',' + s[1].toFixed(1);
+        pen = true;
+      };
+      const hOf = p => (p[2] != null ? p[2] * GAME_M + 0.3 : undefined);
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i];
+        if (i === 0) { put(a[0], a[1], hOf(a)); continue; }
+        const b = pts[i - 1];
+        const steps = Math.max(1, Math.ceil(Math.hypot(a[0] - b[0], a[1] - b[1]) * 1000 / 4));
+        for (let k = 1; k <= steps; k++) {
+          const f = k / steps, u = b[0] + (a[0] - b[0]) * f, v = b[1] + (a[1] - b[1]) * f;
+          const ha = hOf(a), hb = hOf(b);
+          put(u, v, ha != null && hb != null ? hb + (ha - hb) * f : undefined);
+        }
+      }
+      return d || 'M0,0';
+    }
+    // A circle of real size (radius in board units) around a board point: a circle on the flat map, a ring lying on
+    // the street in 3D.
+    function ring(parent, u, v, r, attrs, h) {
+      if (!in3d) return el('circle', Object.assign({ cx: X(u).toFixed(1), cy: Y(v).toFixed(1), r: r.toFixed(1) }, attrs), parent);
+      const hh = h ?? v3.groundAt(u * 1000, v * 1000) + 0.2;
+      const pts = [];
+      for (let i = 0; i <= 48; i++) { const a = i / 48 * Math.PI * 2; pts.push(v3.project(u * 1000 + Math.cos(a) * r, v * 1000 + Math.sin(a) * r, hh)); }
+      const d = pts.some(p => p[2] > 1) ? 'M0,0' : 'M' + pts.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join('L') + 'Z';
+      return el('path', Object.assign({ d }, attrs), parent);
+    }
+    // The top of a ring on screen (for its label).
+    function ringTop(u, v, r, h) {
+      if (!in3d) return [X(u), Y(v) - r];
+      const hh = h ?? v3.groundAt(u * 1000, v * 1000);
+      let best = null;
+      for (let i = 0; i < 24; i++) { const a = i / 24 * Math.PI * 2; const p = v3.project(u * 1000 + Math.cos(a) * r, v * 1000 + Math.sin(a) * r, hh); if (!best || p[1] < best[1]) best = p; }
+      return best;
+    }
 
     const lanes = {};
     for (const l of MAP.lanes) {
@@ -136,62 +200,68 @@
 
     function buildStatic() {
       L.bg.innerHTML = '';
-      el('rect', { x: -500, y: -500, width: 2000, height: 2000, fill: 'url(#grid)', class: 'bg-grid' }, L.bg);
-      if (api.bgImage && api.bgImage()) {
-        const b = api.bgImage();
-        el('image', { href: b.src, x: b.x || 0, y: b.y || 0, width: (b.scale || 1) * 1000, height: (b.scale || 1) * 1000, opacity: b.opacity ?? 0.5, preserveAspectRatio: 'none', transform: flip ? 'rotate(180 500 500)' : '' }, L.bg);
-      }
-      // City plan from the game's files (tools/render_map.py): minimap building outlines, indoor areas, doorways, the
-      // steam room. It lines up with the markers exactly (same world-to-map scale), and flips with the board.
-      // Vector shapes (data/city-plan.js), so borders stay sharp at any zoom.
-      const P = window.DLB_PLAN;
-      if (P) {
-        const plan = el('g', { class: 'cityplan', transform: flip ? 'rotate(180 500 500)' : '' }, L.bg);
-        if (!defs.querySelector('#cp-glow')) defs.insertAdjacentHTML('beforeend', '<filter id="cp-glow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="4"/></filter>');
-        for (const name of ['ground', 'tunnels', 'indoor', 'steam', 'walls', 'roofs', 'doors']) {
-          if (!P.layers[name]) continue;
-          // The steam room (hides you and muffles sound) gets a soft purple glow under its light purple floor.
-          if (name === 'steam') el('path', { d: P.layers[name], class: 'cp-steam-glow', filter: 'url(#cp-glow)', 'fill-rule': 'evenodd' }, plan);
-          el('path', { d: P.layers[name], class: 'cp-' + name, 'fill-rule': 'evenodd' }, plan);
+      if (!in3d) {
+        el('rect', { x: -500, y: -500, width: 2000, height: 2000, fill: 'url(#grid)', class: 'bg-grid' }, L.bg);
+        if (api.bgImage && api.bgImage()) {
+          const b = api.bgImage();
+          el('image', { href: b.src, x: b.x || 0, y: b.y || 0, width: (b.scale || 1) * 1000, height: (b.scale || 1) * 1000, opacity: b.opacity ?? 0.5, preserveAspectRatio: 'none', transform: flip ? 'rotate(180 500 500)' : '' }, L.bg);
         }
-      }
-      // Soft colour washes so districts read at a glance (park green, docks water, team bases).
-      const TINT = { 'Central Park': '#2f9e57', Docks: '#2a6f9e', 'Haunted Lot': '#7a4bb5', Chinatown: '#b53a3a', Theater: '#a8325e', Plaza: '#5a7da8',
-        Campus: '#8a6a3a', Factory: '#a8552a', 'Stock Exchange': '#a8902a', 'Times Square': '#2aa8a8', 'Hidden King': '#f0a63c', Archmother: '#5b93f0',
-        Downtown: '#4a5a6a', Uptown: '#4a5a6a', Brownstones: '#7a5a4a', 'Sunken Plaza': '#ffcf6e', Pit: '#4a5a6a' };
-      for (const l of MAP.labels) {
-        const c = TINT[l.text];
-        if (!c) continue;
-        const id = 'tint-' + l.text.replace(/\W/g, '');
-        if (!defs.querySelector('#' + id)) defs.insertAdjacentHTML('beforeend', `<radialGradient id="${id}"><stop offset="0" stop-color="${c}" stop-opacity=".2"/><stop offset="1" stop-color="${c}" stop-opacity="0"/></radialGradient>`);
-        el('circle', { cx: X(l.u), cy: Y(l.v), r: l.tier === 0 ? 120 : 95, fill: `url(#${id})`, class: 'tint' }, L.bg);
+        // City plan from the game's files (tools/render_map.py): minimap building outlines, indoor areas, doorways, the
+        // steam room. It lines up with the markers exactly (same world-to-map scale), and flips with the board.
+        // Vector shapes (data/city-plan.js), so borders stay sharp at any zoom. In 3D the city model replaces it.
+        const P0 = window.DLB_PLAN;
+        if (P0) {
+          const plan = el('g', { class: 'cityplan', transform: flip ? 'rotate(180 500 500)' : '' }, L.bg);
+          if (!defs.querySelector('#cp-glow')) defs.insertAdjacentHTML('beforeend', '<filter id="cp-glow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="4"/></filter>');
+          for (const name of ['ground', 'tunnels', 'indoor', 'steam', 'walls', 'roofs', 'doors']) {
+            if (!P0.layers[name]) continue;
+            // The steam room (hides you and muffles sound) gets a soft purple glow under its light purple floor.
+            if (name === 'steam') el('path', { d: P0.layers[name], class: 'cp-steam-glow', filter: 'url(#cp-glow)', 'fill-rule': 'evenodd' }, plan);
+            el('path', { d: P0.layers[name], class: 'cp-' + name, 'fill-rule': 'evenodd' }, plan);
+          }
+        }
+        // Soft colour washes so districts read at a glance (park green, docks water, team bases).
+        const TINT = { 'Central Park': '#2f9e57', Docks: '#2a6f9e', 'Haunted Lot': '#7a4bb5', Chinatown: '#b53a3a', Theater: '#a8325e', Plaza: '#5a7da8',
+          Campus: '#8a6a3a', Factory: '#a8552a', 'Stock Exchange': '#a8902a', 'Times Square': '#2aa8a8', 'Hidden King': '#f0a63c', Archmother: '#5b93f0',
+          Downtown: '#4a5a6a', Uptown: '#4a5a6a', Brownstones: '#7a5a4a', 'Sunken Plaza': '#ffcf6e', Pit: '#4a5a6a' };
+        for (const l of MAP.labels) {
+          const c = TINT[l.text];
+          if (!c) continue;
+          const id = 'tint-' + l.text.replace(/\W/g, '');
+          if (!defs.querySelector('#' + id)) defs.insertAdjacentHTML('beforeend', `<radialGradient id="${id}"><stop offset="0" stop-color="${c}" stop-opacity=".2"/><stop offset="1" stop-color="${c}" stop-opacity="0"/></radialGradient>`);
+          el('circle', { cx: X(l.u), cy: Y(l.v), r: l.tier === 0 ? 120 : 95, fill: `url(#${id})`, class: 'tint' }, L.bg);
+        }
       }
       L.labels.innerHTML = '';
       for (const l of MAP.labels) {
-        const t = el('text', { x: X(l.u), y: Y(l.v), 'text-anchor': 'middle', 'font-size': l.tier === 0 ? 17 : 13, 'data-fs': l.tier === 0 ? 17 : 13, 'font-weight': 700, fill: '#ffffff', 'fill-opacity': l.tier === 0 ? 0.16 : 0.12, 'letter-spacing': 1.5 }, L.labels);
+        const [x, y, z] = P(l.u, l.v);
+        if (z > 1) continue;
+        const t = el('text', { x: x.toFixed(1), y: y.toFixed(1), 'text-anchor': 'middle', 'font-size': l.tier === 0 ? 17 : 13, 'data-fs': l.tier === 0 ? 17 : 13, 'font-weight': 700, fill: '#ffffff', 'fill-opacity': l.tier === 0 ? 0.16 : 0.12, 'letter-spacing': 1.5 }, L.labels);
         t.textContent = l.text.toUpperCase();
       }
       L.roads.innerHTML = '';
       L.zips.innerHTML = '';
       const G = GAME();
       for (const l of MAP.lanes) {
-        const d = 'M' + l.path.map(p => X(p[0]).toFixed(1) + ',' + Y(p[1]).toFixed(1)).join('L');
+        const d = line(l.path);
         const color = (G.lanes[l.key] || {}).color || l.color;
         // Without the city plan the lane is drawn as a road; with it, only a street-wide tint (about 9 m) so the real
         // street and the buildings beside it stay visible.
-        el('path', { d, fill: 'none', stroke: color, 'stroke-opacity': 0.22, 'stroke-width': 30, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', class: 'lane-road' }, L.roads);
-        el('path', { d, fill: 'none', stroke: '#141d26', 'stroke-width': 22, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', class: 'lane-road' }, L.roads);
+        const mid = l.path[Math.floor(l.path.length / 2)];
+        el('path', { d, fill: 'none', stroke: color, 'stroke-opacity': 0.22, 'stroke-width': uw(30, mid[0], mid[1]).toFixed(1), 'stroke-linejoin': 'round', 'stroke-linecap': 'round', class: 'lane-road' }, L.roads);
+        el('path', { d, fill: 'none', stroke: '#141d26', 'stroke-width': uw(22, mid[0], mid[1]).toFixed(1), 'stroke-linejoin': 'round', 'stroke-linecap': 'round', class: 'lane-road' }, L.roads);
         el('path', { d, fill: 'none', stroke: color, class: 'lane-center' }, L.roads);
       }
       for (const z of MAP.ziplines) {
         const color = (G.lanes[z.lane] || {}).color || '#888';
-        const d = 'M' + z.path.map(p => X(p[0]).toFixed(1) + ',' + Y(p[1]).toFixed(1)).join('L');
-        el('path', { d, fill: 'none', stroke: color, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', class: 'zipline' }, L.zips);
+        el('path', { d: line(z.path), fill: 'none', stroke: color, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', class: 'zipline' }, L.zips);
       }
       drawRoutes();
       L.tele.innerHTML = '';
       for (const t of MAP.teleports) {
-        el('line', { x1: X(t.from[0]), y1: Y(t.from[1]), x2: X(t.to[0]), y2: Y(t.to[1]), class: 'tele-link', 'marker-end': 'url(#tparrow)' }, L.tele);
+        const a = P(t.from[0], t.from[1]), b = P(t.to[0], t.to[1]);
+        if (a[2] > 1 || b[2] > 1) continue;
+        el('line', { x1: a[0], y1: a[1], x2: b[0], y2: b[1], class: 'tele-link', 'marker-end': 'url(#tparrow)' }, L.tele);
       }
     }
 
@@ -204,14 +274,14 @@
     // drawn solid on the way out (lane -> boxes), as a tight dotted line on the way back to the lane, and as a dashed
     // line along the lane where you walk or zip back to where you left. A light casing means above the lane (roofs,
     // upper floors), a dark one below the street. Numbers sit on the boxes in breaking order.
+    // routeEnds hold board points (u, v, height in metres or undefined) and are placed with the markers.
     let routeList = [], routeEdit = null;
     view.setRoutes = function (list, editId) { routeList = list || []; routeEdit = editId || null; drawRoutes(); };
     function drawRoutes() {
       L.routes.innerHTML = '';
       routeEnds = routeEnds.filter(r => !r.route);
-      const G = GAME(), mpu = G.metersPerWorldUnit;
+      const G = GAME();
       const pos = new Map(api.markers().map(m => [m.id, m]));
-      const line = pts => 'M' + pts.map(p => X(p[0]).toFixed(1) + ',' + Y(p[1]).toFixed(1)).join('L');
       for (const r of routeList) {
         const color = r.color || (G.lanes[r.lane] || {}).color || '#fff';
         const editing = r.id === routeEdit;
@@ -228,9 +298,10 @@
         if (r.back && r.back.length > 1) el('path', { d: line(r.back), class: 'route-back' + (r.zip ? ' zip' : ''), fill: 'none', stroke: color }, g);
         el('path', { d: line(r.pts.slice(0, ret + 1)), class: 'route-line out', fill: 'none', stroke: color }, g);
         if (ret < r.pts.length - 1) el('path', { d: line(r.pts.slice(ret)), class: 'route-line ret', fill: 'none', stroke: color }, g);
+        const hOf = p => (p[2] != null ? p[2] * GAME_M : undefined);
         for (const [u, v, dz] of r.moves || []) {
           const mv = el('path', { d: dz > 0 ? 'M-3.5,2L0,-2L3.5,2' : 'M-3.5,-2L0,2L3.5,-2', class: 'route-move', stroke: color }, g);
-          routeEnds.push({ route: 1, e: mv, x: X(u), y: Y(v), rot: '' });
+          routeEnds.push({ route: 1, e: mv, u, v });
         }
         (r.boxes || []).forEach((id, k) => {
           const m = pos.get(id);
@@ -239,14 +310,13 @@
           el('circle', { r: 6.6, fill: '#05080b', stroke: color, 'stroke-width': 1.8 }, stop);
           const t = el('text', { y: 3, 'text-anchor': 'middle', 'font-size': 8.6, 'font-weight': 900, fill: color }, stop);
           t.textContent = k + 1;
-          routeEnds.push({ route: 1, e: stop, x: X(m.u), y: Y(m.v), rot: '' });
+          routeEnds.push({ route: 1, e: stop, u: m.u, v: m.v, h: mh(m) });
         });
         const a = r.pts[0], z = r.pts[r.pts.length - 1], y = r.pts[r.pts.length - 2];
         const dot = el('circle', { r: 3.6, fill: color, stroke: '#05080b', 'stroke-width': 1.4 }, g);
-        routeEnds.push({ route: 1, e: dot, x: X(a[0]), y: Y(a[1]), rot: '' });
-        const ang = Math.atan2(Y(z[1]) - Y(y[1]), X(z[0]) - X(y[0])) * 180 / Math.PI;
+        routeEnds.push({ route: 1, e: dot, u: a[0], v: a[1], h: hOf(a) });
         const arrow = el('path', { d: 'M-5,-4.5L4,0L-5,4.5z', fill: color, stroke: '#05080b', 'stroke-width': 1.2 }, g);
-        routeEnds.push({ route: 1, e: arrow, x: X(z[0]), y: Y(z[1]), rot: ` rotate(${ang.toFixed(0)})` });
+        routeEnds.push({ route: 1, e: arrow, u: z[0], v: z[1], h: hOf(z), from: [y[0], y[1], hOf(y)] });
         if (r.title) el('title', {}, g).textContent = r.title;
         g.addEventListener('mouseenter', () => view.focusRoute(r.id));
         g.addEventListener('mouseleave', () => view.focusRoute(null));
@@ -258,18 +328,20 @@
     // square on the point where the way back starts.
     function drawHandles(r, g, color) {
       const pts = r.pts || [];
+      const hOf = p => (p[2] != null ? p[2] * GAME_M : undefined);
       pts.forEach((p, i) => {
         if (i < pts.length - 1) {
           const q = pts[i + 1];
           const add = el('g', { class: 'rt-add', 'data-i': i + 1 }, g);
           el('circle', { r: 4, fill: '#0b1117', stroke: color, 'stroke-width': 1.2, opacity: 0.9 }, add);
           el('path', { d: 'M-2.2,0H2.2M0,-2.2V2.2', stroke: color, 'stroke-width': 1.4 }, add);
-          routeEnds.push({ route: 1, e: add, x: (X(p[0]) + X(q[0])) / 2, y: (Y(p[1]) + Y(q[1])) / 2, rot: '' });
+          const ha = hOf(p), hb = hOf(q);
+          routeEnds.push({ route: 1, e: add, u: (p[0] + q[0]) / 2, v: (p[1] + q[1]) / 2, h: ha != null && hb != null ? (ha + hb) / 2 : undefined });
         }
         const h = el('g', { class: 'rt-h' + (i === r.ret ? ' ret' : ''), 'data-i': i }, g);
         if (i === r.ret) el('rect', { x: -5, y: -5, width: 10, height: 10, rx: 2, fill: '#fff', stroke: color, 'stroke-width': 2.2 }, h);
         else el('circle', { r: 5, fill: '#fff', stroke: color, 'stroke-width': 2.2 }, h);
-        routeEnds.push({ route: 1, e: h, x: X(p[0]), y: Y(p[1]), rot: '' });
+        routeEnds.push({ route: 1, e: h, u: p[0], v: p[1], h: hOf(p) });
       });
     }
     view.focusRoute = function (id) {
@@ -277,11 +349,8 @@
       L.routes.querySelectorAll('.route').forEach(g => g.classList.toggle('hot', g.dataset.route === id));
     };
     view.routeZoom = function (r) {
-      const xs = r.pts.map(p => X(p[0])), ys = r.pts.map(p => Y(p[1]));
-      const pad = 40, x0 = Math.min(...xs) - pad, x1 = Math.max(...xs) + pad, y0 = Math.min(...ys) - pad, y1 = Math.max(...ys) + pad;
-      const size = Math.max(160, x1 - x0, y1 - y0);
-      vb = { x: (x0 + x1) / 2 - size / 2, y: (y0 + y1) / 2 - size / 2, w: size, h: size };
-      applyVB();
+      const us = r.pts.map(p => p[0]), vs = r.pts.map(p => p[1]);
+      focusBounds(Math.min(...us), Math.min(...vs), Math.max(...us), Math.max(...vs), 0.04, 0.16);
     };
     view.toUV = toUV;
     view.X = X; view.Y = Y;
@@ -300,7 +369,7 @@
       for (const m of api.markers()) {
         const parent = layerFor(m.kind);
         const g = el('g', { class: 'mk k-' + m.kind + ((m.z || 0) < -50 ? ' under' : ''), 'data-id': m.id }, parent);
-        const ring = el('circle', { r: 0, fill: 'none', stroke: '#ffb547', 'stroke-width': 2, opacity: 0 }, g);
+        const ring0 = el('circle', { r: 0, fill: 'none', stroke: '#ffb547', 'stroke-width': 2, opacity: 0 }, g);
         const s = SIZE[m.kind] || 14;
         const sym = m.team && SYMBOLS[m.kind + '_' + m.team] ? m.kind + '_' + m.team : SYMBOLS[m.kind] ? m.kind : 'crate';
         const use = el('use', { href: '#s-' + sym, x: -s / 2, y: -s / 2, width: s, height: s }, g);
@@ -311,17 +380,31 @@
         const bar = OBJ.includes(m.kind) ? el('rect', { x: -s / 2, y: s / 2 + 2, width: s, height: 3.5, rx: 1.5, fill: '#7ee08a', opacity: 0 }, g) : null;
         if (api.titleFor) el('title', {}, g).textContent = api.titleFor(m);
         const txt = el('text', { y: s / 2 + 11, 'text-anchor': 'middle', 'font-size': 11, 'font-weight': 800, fill: '#fff', stroke: '#05080b', 'stroke-width': 3, 'paint-order': 'stroke' }, g);
-        markerEls.set(m.id, { g, use, ring, bar, txt, m, s, last: '' });
+        markerEls.set(m.id, { g, use, ring: ring0, bar, txt, m, s, last: '' });
       }
       placeMarkers();
     }
 
+    // Place an anchored element; hidden when its point is behind the 3D camera.
+    function place(e, u, v, h, k, rot) {
+      const [x, y, z] = P(u, v, h);
+      if (z > 1) { e.setAttribute('visibility', 'hidden'); return; }
+      e.removeAttribute('visibility');
+      e.setAttribute('transform', `translate(${x.toFixed(1)},${y.toFixed(1)}) scale(${k.toFixed(3)})${rot || ''}`);
+    }
     function placeMarkers() {
-      const k = iconK.toFixed(3);
+      const k = ik();
       // Place names keep their size on screen too, so they don't blanket the map when you zoom in.
-      L.labels.querySelectorAll('text').forEach(t => { t.setAttribute('font-size', (t.dataset.fs * iconK).toFixed(2)); t.setAttribute('letter-spacing', (1.5 * iconK).toFixed(2)); });
-      for (const r of routeEnds) r.e.setAttribute('transform', `translate(${r.x.toFixed(1)},${r.y.toFixed(1)}) scale(${k})${r.rot}`);
-      for (const r of markerEls.values()) r.g.setAttribute('transform', `translate(${X(r.m.u).toFixed(1)},${Y(r.m.v).toFixed(1)}) scale(${iconK.toFixed(3)})`);
+      L.labels.querySelectorAll('text').forEach(t => { t.setAttribute('font-size', (t.dataset.fs * k).toFixed(2)); t.setAttribute('letter-spacing', (1.5 * k).toFixed(2)); });
+      for (const r of routeEnds) {
+        let rot = '';
+        if (r.from) {
+          const a = P(r.from[0], r.from[1], r.from[2]), b = P(r.u, r.v, r.h);
+          rot = ` rotate(${(Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI).toFixed(0)})`;
+        }
+        place(r.e, r.u, r.v, r.h, k, rot);
+      }
+      for (const r of markerEls.values()) place(r.g, r.m.u, r.m.v, mh(r.m), k);
     }
 
     // ---------- dynamic ----------
@@ -338,7 +421,7 @@
         if (show && show[k] === false) { if (r.g.style.display !== 'none') r.g.style.display = 'none'; continue; }
         if (r.g.style.display === 'none') r.g.style.display = '';
         const st = match.status(r.m.id, t) || {};
-        let opacity = 1, text = '', ring = 0, ringColor = '#ffb547';
+        let opacity = 1, text = '', ringOn = 0, ringColor = '#ffb547';
         if (TIMED.includes(k) || k === 'midboss') {
           // 669 crates and buff containers: keep them quiet so camps and objectives stand out.
           if (k === 'crate' || k === 'buff_box') opacity = st.up ? 0.6 : 0.24;
@@ -351,26 +434,26 @@
             const quiet = k === 'crate' || k === 'buff_box' || k === 'snack' || k === 'heavy_crate';
             const showText = k === 'midboss' || st.cleared > 0 && k !== 'crate' && k !== 'buff_box' || (!quiet && left <= 60);
             if (showText) text = DLB_ENGINE.fmt(left);
-            if (left <= lead && k !== 'crate' && k !== 'buff_box') ring = 1;
+            if (left <= lead && k !== 'crate' && k !== 'buff_box') ringOn = 1;
           }
           if (k === 'midboss' && match.rejuv && match.rejuv.until > t) {
             text = 'Rejuv ' + DLB_ENGINE.fmt(match.rejuv.until - t);
           }
         } else if (k === 'powerup') {
-          if (st.up) { text = 'BUFF'; ring = 2; ringColor = '#4fe3ff'; }
-          else { opacity = 0.3; const left = st.nextAt - t; if (left <= 60) text = DLB_ENGINE.fmt(left); if (left <= lead) ring = 1; }
+          if (st.up) { text = 'BUFF'; ringOn = 2; ringColor = '#4fe3ff'; }
+          else { opacity = 0.3; const left = st.nextAt - t; if (left <= 60) text = DLB_ENGINE.fmt(left); if (left <= lead) ringOn = 1; }
         } else if (k === 'urn_spawn') {
-          if (st.up) { text = st.landing ? 'URN LANDING' : st.walking ? 'URN WALKING' : 'URN HERE'; ring = 2; ringColor = '#8ef0ff'; }
-          else if (st.deliver) { text = 'DELIVER HERE'; ring = 2; ringColor = '#ffd36e'; opacity = 0.85; }
+          if (st.up) { text = st.landing ? 'URN LANDING' : st.walking ? 'URN WALKING' : 'URN HERE'; ringOn = 2; ringColor = '#8ef0ff'; }
+          else if (st.deliver) { text = 'DELIVER HERE'; ringOn = 2; ringColor = '#ffd36e'; opacity = 0.85; }
           else {
             opacity = 0.35;
             const left = st.nextAt - t;
-            if (st.nextSide === r.m.side && left <= 60) { text = DLB_ENGINE.fmt(left); if (left <= lead) ring = 1; }
+            if (st.nextSide === r.m.side && left <= 60) { text = DLB_ENGINE.fmt(left); if (left <= lead) ringOn = 1; }
           }
         } else if (k === 'rift') {
-          if (st.up) { text = 'RIFT'; ring = 2; ringColor = '#c77dff'; }
-          else if (st.possible) { text = 'RIFT?'; ring = 2; ringColor = '#c77dff'; opacity = 0.75; }
-          else { opacity = 0.35; if (st.nextAt && st.nextAt - t <= 60) { text = DLB_ENGINE.fmt(st.nextAt - t); if (st.nextAt - t <= lead) ring = 1; } }
+          if (st.up) { text = 'RIFT'; ringOn = 2; ringColor = '#c77dff'; }
+          else if (st.possible) { text = 'RIFT?'; ringOn = 2; ringColor = '#c77dff'; opacity = 0.75; }
+          else { opacity = 0.35; if (st.nextAt && st.nextAt - t <= 60) { text = DLB_ENGINE.fmt(st.nextAt - t); if (st.nextAt - t <= lead) ringOn = 1; } }
         } else if (OBJ.includes(k)) {
           if (st.hp <= 0) { opacity = 0.22; text = '✕'; }
           if (r.bar) {
@@ -380,36 +463,41 @@
             r.bar.setAttribute('fill', f > 0.5 ? '#7ee08a' : f > 0.25 ? '#ffb547' : '#ff6b57');
           }
         }
-        const key = opacity + '|' + text + '|' + ring + ringColor;
+        const key = opacity + '|' + text + '|' + ringOn + ringColor;
         if (key === r.last) continue;
         r.last = key;
         r.use.style.opacity = opacity;
         r.txt.textContent = text;
-        if (ring) {
+        if (ringOn) {
           r.ring.setAttribute('r', r.s * 0.75);
           r.ring.setAttribute('stroke', ringColor);
           r.ring.setAttribute('opacity', 1);
-          r.ring.setAttribute('class', ring === 1 ? 'soonring' : 'livering');
+          r.ring.setAttribute('class', ringOn === 1 ? 'soonring' : 'livering');
         } else r.ring.setAttribute('opacity', 0);
       }
     };
 
     // ---------- heroes ----------
+    let lastHeroes = null;
     view.drawHeroes = function (heroes, selected) {
+      lastHeroes = [heroes, selected];
       L.heroes.innerHTML = '';
-      const G = GAME();
+      const G = GAME(), k = ik();
       // Distance circles first, so every token sits above every circle. Radius is true distance on the map.
       heroes.forEach(h => {
         if (!h.ring || h.dead) return;
         const color = G.teams[h.team].color;
         const r = view.metersToMap(h.ring);
-        el('circle', { class: 'hero-ring', cx: X(h.u).toFixed(1), cy: Y(h.v).toFixed(1), r: r.toFixed(1), fill: color, 'fill-opacity': 0.06, stroke: color, 'stroke-opacity': 0.85, 'stroke-width': 1.6, 'stroke-dasharray': '6 4' }, L.heroes);
-        const lab = el('text', { class: 'hero-ring-label', x: X(h.u).toFixed(1), y: (Y(h.v) - r - 3).toFixed(1), 'text-anchor': 'middle', 'font-size': (11 * iconK).toFixed(1), 'font-weight': 800, fill: color, stroke: '#05080b', 'stroke-width': 3 * iconK, 'paint-order': 'stroke' }, L.heroes);
+        ring(L.heroes, h.u, h.v, r, { class: 'hero-ring', fill: color, 'fill-opacity': 0.06, stroke: color, 'stroke-opacity': 0.85, 'stroke-width': 1.6, 'stroke-dasharray': '6 4' });
+        const top = ringTop(h.u, h.v, r);
+        if (top[2] > 1) return;
+        const lab = el('text', { class: 'hero-ring-label', x: top[0].toFixed(1), y: (top[1] - 3 * (in3d ? 1 : 1)).toFixed(1), 'text-anchor': 'middle', 'font-size': (11 * k).toFixed(1), 'font-weight': 800, fill: color, stroke: '#05080b', 'stroke-width': 3 * k, 'paint-order': 'stroke' }, L.heroes);
         lab.textContent = h.ring + ' m';
       });
       heroes.forEach((h, i) => {
         const team = G.teams[h.team];
-        const g = el('g', { class: 'hero', 'data-hero': i, transform: `translate(${X(h.u).toFixed(1)},${Y(h.v).toFixed(1)}) scale(${iconK.toFixed(3)})`, style: 'cursor:grab' }, L.heroes);
+        const g = el('g', { class: 'hero', 'data-hero': i, style: 'cursor:grab' }, L.heroes);
+        place(g, h.u, h.v, undefined, k);
         el('circle', { r: 15, fill: '#05080b', opacity: 0.5, cy: 1.5 }, g);
         el('circle', { r: 13.5, fill: h.dead ? '#59636e' : team.color, stroke: i === selected ? '#ffffff' : '#05080b', 'stroke-width': i === selected ? 3.2 : 2 }, g);
         const t = el('text', { y: 4, 'text-anchor': 'middle', 'font-size': 10.5, 'font-weight': 900, fill: team.ink }, g);
@@ -435,10 +523,12 @@
     view.abbr = abbr;
 
     // ---------- troopers, fronts, rings ----------
+    let lastTroops = null;
     view.drawTroops = function (t, fronts, on) {
+      lastTroops = [t, fronts, on];
       L.troops.innerHTML = '';
       if (!on) return;
-      const G = GAME();
+      const G = GAME(), k = ik();
       const tr = G.troopers;
       const fight = 12;
       for (const key of Object.keys(lanes)) {
@@ -464,8 +554,10 @@
             units.forEach((u, i) => {
               const off = (i - (units.length - 1) / 2) * 0.008;
               const [pu, pv] = view.lanePoint(key, Math.max(0, Math.min(1, pos + dir * Math.abs(off) * 0.6)));
-              const ox = (i % 2 ? 5 : -5) * iconK;
-              const c = el('circle', { cx: (X(pu) + ox).toFixed(1), cy: (Y(pv) + (i - 1.5) * 3 * iconK).toFixed(1), r: (u === 'melee' ? 4.2 : 3.4) * iconK, fill: pushColor(team, key), stroke: u === 'medic' ? '#fff' : '#05080b', 'stroke-width': 1.1 * iconK, opacity: op.toFixed(2) }, L.troops);
+              const [x, y, z] = P(pu, pv);
+              if (z > 1) return;
+              const ox = (i % 2 ? 5 : -5) * k;
+              const c = el('circle', { cx: (x + ox).toFixed(1), cy: (y + (i - 1.5) * 3 * k).toFixed(1), r: (u === 'melee' ? 4.2 : 3.4) * k, fill: pushColor(team, key), stroke: u === 'medic' ? '#fff' : '#05080b', 'stroke-width': 1.1 * k, opacity: op.toFixed(2) }, L.troops);
               c.style.pointerEvents = 'none';
             });
           }
@@ -483,41 +575,48 @@
     view.pushColor = pushColor;
     view.drawFronts = function (fronts, states) {
       L.fronts.innerHTML = '';
-      L.rings.innerHTML = '';
+      L.rings.querySelectorAll(':not(.sel-range)').forEach(e => e.remove());
       L.push.innerHTML = '';
-      const G = GAME();
+      const G = GAME(), k = ik();
       const troops = (api.laneTroops && api.laneTroops()) || {};
-      const line = pts => 'M' + pts.map(p => X(p[0]).toFixed(1) + ',' + Y(p[1]).toFixed(1)).join('L');
       for (const key of Object.keys(lanes)) {
         const [u, v] = view.lanePoint(key, fronts[key]);
         const st = states[key] || {};
         // How far the lane is pushed: each team's colour from its own base up to where the waves meet.
         for (const [team, s0, s1] of [['amber', 0, fronts[key]], ['sapphire', fronts[key], 1]]) {
           if (Math.abs(s1 - s0) < 0.002) continue;
-          el('path', { d: line(view.laneSubPath(key, s0, s1)), fill: 'none', stroke: pushColor(team, key), 'stroke-opacity': 0.3, 'stroke-width': 7, 'stroke-linecap': 'butt', 'stroke-linejoin': 'round' }, L.push);
+          const pts = view.laneSubPath(key, s0, s1), mid = pts[Math.floor(pts.length / 2)];
+          el('path', { d: line(pts), fill: 'none', stroke: pushColor(team, key), 'stroke-opacity': 0.3, 'stroke-width': Math.max(2, uw(7, mid[0], mid[1])).toFixed(1), 'stroke-linecap': 'butt', 'stroke-linejoin': 'round' }, L.push);
         }
+        const [fx, fy, fz] = P(u, v);
         // Troopers held at the front, when set in the lane editor.
         const tc = troops[key] || {};
-        if (tc.amber != null || tc.sapphire != null) {
+        if ((tc.amber != null || tc.sapphire != null) && fz <= 1) {
           for (const [team, dir] of [['amber', -1], ['sapphire', 1]]) {
             const n = tc[team] || 0;
             const perUnit = 1 / (lanes[key].len * 1000); // lane fraction per map unit
             for (let i = 0; i < n; i++) {
-              const s = fronts[key] + dir * (17 + Math.floor(i / 2) * 8) * iconK * perUnit;
+              const s = fronts[key] + dir * (17 + Math.floor(i / 2) * 8) * (in3d ? iconK : k) * perUnit;
               const [pu, pv] = view.lanePoint(key, s);
-              el('circle', { cx: (X(pu) + (i % 2 ? 4.5 : -4.5) * iconK).toFixed(1), cy: Y(pv).toFixed(1), r: 3.8 * iconK, fill: pushColor(team, key), stroke: '#05080b', 'stroke-width': 1.1 * iconK }, L.fronts);
+              const [x, y, z] = P(pu, pv);
+              if (z > 1) continue;
+              el('circle', { cx: (x + (i % 2 ? 4.5 : -4.5) * k).toFixed(1), cy: y.toFixed(1), r: 3.8 * k, fill: pushColor(team, key), stroke: '#05080b', 'stroke-width': 1.1 * k }, L.fronts);
             }
           }
-          const lab = el('text', { x: X(u), y: Y(v) - 17 * iconK, 'text-anchor': 'middle', 'font-size': 12 * iconK, 'font-weight': 900, stroke: '#05080b', 'stroke-width': 3 * iconK, 'paint-order': 'stroke' }, L.fronts);
+          const lab = el('text', { x: fx, y: fy - 17 * k, 'text-anchor': 'middle', 'font-size': 12 * k, 'font-weight': 900, stroke: '#05080b', 'stroke-width': 3 * k, 'paint-order': 'stroke' }, L.fronts);
           lab.innerHTML = `<tspan fill="${pushColor('amber', key)}">${tc.amber ?? '?'}</tspan><tspan fill="#fff"> v </tspan><tspan fill="${pushColor('sapphire', key)}">${tc.sapphire ?? '?'}</tspan>`;
         }
         if (st.mode === 'freeze') {
           const r = view.metersToMap(G.troopers.soulOrbRangeM);
-          el('circle', { cx: X(u), cy: Y(v), r, fill: '#ffb547', 'fill-opacity': 0.06, stroke: '#ffb547', 'stroke-width': 1.6, 'stroke-dasharray': '6 5' }, L.rings);
-          const lt = el('text', { x: X(u), y: Y(v) - r - 4, 'text-anchor': 'middle', 'font-size': 10, 'font-weight': 700, fill: '#ffb547', stroke: '#05080b', 'stroke-width': 3, 'paint-order': 'stroke' }, L.rings);
-          lt.textContent = G.troopers.soulOrbRangeM + ' m soul range: keep them out';
+          ring(L.rings, u, v, r, { fill: '#ffb547', 'fill-opacity': 0.06, stroke: '#ffb547', 'stroke-width': 1.6, 'stroke-dasharray': '6 5' });
+          const top = ringTop(u, v, r);
+          if (top[2] <= 1) {
+            const lt = el('text', { x: top[0], y: top[1] - 4, 'text-anchor': 'middle', 'font-size': 10, 'font-weight': 700, fill: '#ffb547', stroke: '#05080b', 'stroke-width': 3, 'paint-order': 'stroke' }, L.rings);
+            lt.textContent = G.troopers.soulOrbRangeM + ' m soul range: keep them out';
+          }
         }
-        const g = el('g', { class: 'front', 'data-front': key, transform: `translate(${X(u).toFixed(1)},${Y(v).toFixed(1)}) scale(${iconK.toFixed(3)})`, style: 'cursor:grab' }, L.fronts);
+        const g = el('g', { class: 'front', 'data-front': key, style: 'cursor:grab' }, L.fronts);
+        place(g, u, v, undefined, k);
         el('circle', { r: 11, fill: '#0b1117', stroke: G.lanes[key].color, 'stroke-width': 2.6 }, g);
         el('path', { d: 'M-6,-6L6,6M6,-6L-6,6M-6,3L-3,6M6,3L3,6', stroke: '#fff', 'stroke-width': 2.2, 'stroke-linecap': 'round' }, g);
         g.appendChild(document.createElementNS(NS, 'title')).textContent = G.lanes[key].name + ' wave front: drag along the lane';
@@ -525,51 +624,67 @@
     };
 
     // Make a set of markers easy to find: pulse them and, if there are only a few, zoom to them.
-    view.highlight = function (ids, zoomTo) {
+    let highlightIds = null;
+    function drawHighlight() {
       L.pings.querySelectorAll('.hl').forEach(e => e.remove());
-      const pts = ids.map(id => markerEls.get(id)).filter(Boolean).map(r => [X(r.m.u), Y(r.m.v)]);
-      for (const [x, y] of pts) {
+      if (!highlightIds) return;
+      for (const r of highlightIds.map(id => markerEls.get(id)).filter(Boolean)) {
+        const [x, y, z] = P(r.m.u, r.m.v, mh(r.m));
+        if (z > 1) continue;
         const c = el('circle', { class: 'hl', cx: x, cy: y, r: 14, fill: 'none', stroke: '#ffffff', 'stroke-width': 3 }, L.pings);
         c.innerHTML = '<animate attributeName="r" values="10;30;10" dur="1.2s" repeatCount="6"/><animate attributeName="opacity" values="1;.2;1" dur="1.2s" repeatCount="6"/>';
       }
-      setTimeout(() => L.pings.querySelectorAll('.hl').forEach(e => e.remove()), 7400);
-      if (zoomTo && pts.length) {
-        const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
-        const pad = 90;
-        let x0 = Math.min(...xs) - pad, x1 = Math.max(...xs) + pad, y0 = Math.min(...ys) - pad, y1 = Math.max(...ys) + pad;
-        const size = Math.max(320, x1 - x0, y1 - y0);
-        const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
-        vb = { x: cx - size / 2, y: cy - size / 2, w: size, h: size };
-        applyVB();
+    }
+    view.highlight = function (ids, zoomTo) {
+      highlightIds = ids;
+      drawHighlight();
+      setTimeout(() => { if (highlightIds === ids) { highlightIds = null; drawHighlight(); } }, 7400);
+      const ms = ids.map(id => markerEls.get(id)).filter(Boolean).map(r => r.m);
+      if (zoomTo && ms.length) {
+        const us = ms.map(m => m.u), vs = ms.map(m => m.v);
+        focusBounds(Math.min(...us), Math.min(...vs), Math.max(...us), Math.max(...vs), 0.09, 0.32);
       }
     };
 
+    let lastRange = null;
     view.drawRange = function (m, meters) {
+      lastRange = m && meters ? [m, meters] : null;
       const old = L.rings.querySelector('.sel-range');
       if (old) old.remove();
       if (!m || !meters) return;
-      el('circle', { class: 'sel-range', cx: X(m.u), cy: Y(m.v), r: view.metersToMap(meters), fill: 'none', stroke: '#ffffff', 'stroke-opacity': 0.5, 'stroke-width': 1.4, 'stroke-dasharray': '4 4' }, L.rings);
+      ring(L.rings, m.u, m.v, view.metersToMap(meters), { class: 'sel-range', fill: 'none', stroke: '#ffffff', 'stroke-opacity': 0.5, 'stroke-width': 1.4, 'stroke-dasharray': '4 4' }, mh(m));
     };
 
     // ---------- drawings and pings ----------
+    let lastDrawings = [];
     view.drawDrawings = function (list) {
+      lastDrawings = list;
       L.draw.innerHTML = '';
       for (const d of list) {
-        el('path', { d: 'M' + d.pts.map(p => X(p[0]).toFixed(1) + ',' + Y(p[1]).toFixed(1)).join('L'), fill: 'none', stroke: d.color || '#ffffff', 'stroke-width': 3, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', opacity: 0.9 }, L.draw);
+        el('path', { d: line(d.pts), fill: 'none', stroke: d.color || '#ffffff', 'stroke-width': 3, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', opacity: 0.9 }, L.draw);
       }
     };
+    let pings = [];
+    function drawPing(p) {
+      const g = el('g', { class: 'ping' }, L.pings);
+      place(g, p.u, p.v, undefined, 1);
+      el('circle', { r: 6, fill: p.color }, g);
+      const rg = el('circle', { r: 6, fill: 'none', stroke: p.color, 'stroke-width': 3 }, g);
+      rg.innerHTML = '<animate attributeName="r" from="6" to="34" dur="1.1s" repeatCount="4"/><animate attributeName="opacity" from="1" to="0" dur="1.1s" repeatCount="4"/>';
+      const t = el('text', { y: -12, 'text-anchor': 'middle', 'font-size': 12, 'font-weight': 800, fill: p.color, stroke: '#05080b', 'stroke-width': 3, 'paint-order': 'stroke' }, g);
+      t.textContent = p.label;
+      p.g = g;
+    }
     view.ping = function (u, v, label, color) {
-      const g = el('g', { transform: `translate(${X(u)},${Y(v)})` }, L.pings);
-      el('circle', { r: 6, fill: color }, g);
-      const ring = el('circle', { r: 6, fill: 'none', stroke: color, 'stroke-width': 3 }, g);
-      ring.innerHTML = '<animate attributeName="r" from="6" to="34" dur="1.1s" repeatCount="4"/><animate attributeName="opacity" from="1" to="0" dur="1.1s" repeatCount="4"/>';
-      const t = el('text', { y: -12, 'text-anchor': 'middle', 'font-size': 12, 'font-weight': 800, fill: color, stroke: '#05080b', 'stroke-width': 3, 'paint-order': 'stroke' }, g);
-      t.textContent = label;
-      setTimeout(() => g.remove(), 6000);
+      const p = { u, v, label, color };
+      pings.push(p);
+      drawPing(p);
+      setTimeout(() => { p.g.remove(); pings = pings.filter(x => x !== p); }, 6000);
     };
 
     // ---------- zoom / pan ----------
     function applyVB() {
+      if (in3d) return;
       svg.setAttribute('viewBox', `${vb.x.toFixed(1)} ${vb.y.toFixed(1)} ${vb.w.toFixed(1)} ${vb.h.toFixed(1)}`);
       // Icons keep about the same size on screen as you zoom (they get smaller relative to the map), so close up
       // you can see exactly where each box is.
@@ -580,12 +695,118 @@
         api.redrawScaled();
       }
     }
+    // The flat map's view width that shows the same ground as the 3D camera (for tolerances given in board units).
     view.iconK = () => iconK;
-    view.fit = function () { vb = { x: 0, y: 0, w: 1000, h: 1000 }; applyVB(); };
+    view.is3d = () => in3d;
+    view.has3d = () => !!v3;
+    view._v3 = v3;                                   // the 3D camera, for tests (tools/board_shot.js)
+
+    // Metres from the camera that show `w` board units across the map's height (the flat map's square viewBox is
+    // fitted to the height of the window).
+    const distForH = h => (v3 ? h * window.HB3D.UNIT_M / (2 * Math.tan(v3.camera.fov * Math.PI / 360)) : 0);
+    const ENTER_DIST = () => distForH(ENTER_W);
+    const tiltFor = dist => {
+      const f = Math.max(0, Math.min(1, (ENTER_DIST() - dist) / (ENTER_DIST() - TILT_FULL_M)));
+      return TILT_MAX * f * f * (3 - 2 * f);
+    };
+    function enter3d(cu, cv, dist) {
+      in3d = true;
+      manualTilt = false;
+      svg.classList.add('in3d');
+      v3.show(true);
+      const [W, H] = v3.size();
+      svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+      svg.setAttribute('preserveAspectRatio', 'none');
+      v3.setView({ u: cu * 1000, v: cv * 1000, dist, tilt: tiltFor(dist), yaw: (flip ? 180 : 0) + yawOff });
+      iconK = Math.pow(Math.min(1, v3.visibleWidth() / 1000), 0.95);
+      api.redrawScaled();
+    }
+    function exit3d() {
+      if (!in3d) return;
+      const s = v3.getView();
+      in3d = false;
+      svg.classList.remove('in3d');
+      svg.removeAttribute('preserveAspectRatio');
+      v3.show(false);
+      const h = Math.max(ENTER_W * 1.02, s.dist / distForH(1));
+      const cx = X(s.u / 1000), cy = Y(s.v / 1000);
+      vb = { x: cx - h / 2, y: cy - h / 2, w: h, h };
+      iconK = -1;                                   // force a redraw at the flat map's scale
+      reprojectAll();
+      applyVB();
+    }
+    view.set3d = function (on) {
+      auto3d = on;
+      if (!on) exit3d();
+    };
+    // Everything placed on the board, again: after a 3D camera move, or switching between flat and 3D.
+    function reprojectAll() {
+      buildStatic();
+      drawRoutes();
+      api.redrawScaled();                                           // heroes and lane fronts
+      view.drawDrawings(lastDrawings);
+      if (lastTroops) view.drawTroops(lastTroops[0], lastTroops[1], lastTroops[2]);
+      if (lastRange) view.drawRange(lastRange[0], lastRange[1]); else view.drawRange(null);
+      drawHighlight();
+      L.pings.querySelectorAll('.ping').forEach(e => e.remove());
+      for (const p of pings) drawPing(p);
+    }
+    if (v3) v3.onChange(() => {
+      if (!in3d) return;
+      const [W, H] = v3.size();
+      svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+      iconK = Math.pow(Math.min(1, v3.visibleWidth() / 1000), 0.95);
+      reprojectAll();
+    });
+    // 3D camera moves: zoom keeps the point under the cursor still; zooming out past the hand-over goes back to flat.
+    function zoom3d(factor, sx, sy) {
+      const s = v3.getView();
+      const dist = Math.max(MIN_DIST_M, s.dist * factor);
+      if (auto3d && dist > ENTER_DIST() * 1.03) {
+        v3.setView({ dist: ENTER_DIST() * 1.03 });
+        exit3d();
+        return;
+      }
+      const before = sx == null ? null : v3.unproject(sx, sy);
+      v3.setView({ dist, tilt: manualTilt ? s.tilt : tiltFor(dist) });
+      if (before) {
+        const after = v3.unproject(sx, sy);
+        const now = v3.getView();
+        v3.setView({ u: now.u + before[0] - after[0], v: now.v + before[1] - after[1] });
+      }
+    }
+    // Show a board area (u, v in 0..1): the flat map or the 3D camera, whichever fits that size.
+    function focusBounds(u0, v0, u1, v1, pad, minSize) {
+      const size = Math.max(minSize, u1 - u0 + 2 * pad, v1 - v0 + 2 * pad) * 1000;
+      const cu = (u0 + u1) / 2, cv = (v0 + v1) / 2;
+      if (v3 && auto3d && size < ENTER_W) {
+        const dist = Math.max(MIN_DIST_M, distForH(size));
+        if (!in3d) enter3d(cu, cv, dist);
+        else v3.setView({ u: cu * 1000, v: cv * 1000, dist, tilt: manualTilt ? v3.getView().tilt : tiltFor(dist) });
+        return;
+      }
+      exit3d();
+      vb = { x: X(cu) - size / 2, y: Y(cv) - size / 2, w: size, h: size };
+      applyVB();
+    }
+    view.fit = function () { exit3d(); vb = { x: 0, y: 0, w: 1000, h: 1000 }; applyVB(); };
     view.zoomAt = function (factor, cx, cy) {
+      if (in3d) {
+        const [W, H] = v3.size();
+        zoom3d(factor, cx ?? W / 2, cy ?? H / 2);
+        return;
+      }
       const nw = Math.max(120, Math.min(1400, vb.w * factor));
-      const f = nw / vb.w;
       if (cx === undefined) { cx = vb.x + vb.w / 2; cy = vb.y + vb.h / 2; }
+      if (v3 && auto3d && nw < ENTER_W && factor < 1) {
+        // Hand over to the 3D camera, centred where the zoom was aimed.
+        const f = nw / vb.w;
+        const nx = cx - (cx - vb.x) * f, ny = cy - (cy - vb.y) * f;
+        const [cu, cv] = toUV(nx + nw / 2, ny + nw / 2);
+        enter3d(cu, cv, distForH(nw));
+        return;
+      }
+      const f = nw / vb.w;
       vb = { x: cx - (cx - vb.x) * f, y: cy - (cy - vb.y) * f, w: nw, h: vb.h * f };
       applyVB();
     };
@@ -595,7 +816,16 @@
       return p.matrixTransform(svg.getScreenCTM().inverse());
     }
     view.svgPoint = svgPoint;
+    // The board point (u, v in 0..1) under a pointer event: the flat map's coordinates, or the street under the cursor in 3D.
+    function pointUV(evt) {
+      if (!in3d) { const p = svgPoint(evt); return toUV(p.x, p.y); }
+      const r = svg.getBoundingClientRect();
+      const [u, v] = v3.unproject(evt.clientX - r.left, evt.clientY - r.top);
+      return [u / 1000, v / 1000];
+    }
+    view.pointUV = pointUV;
     view.screenOf = function (u, v) {
+      if (in3d) { const r = svg.getBoundingClientRect(); const s = v3.project(u * 1000, v * 1000); return [s[0] + r.left, s[1] + r.top]; }
       const p = svg.createSVGPoint();
       p.x = X(u); p.y = Y(v);
       const s = p.matrixTransform(svg.getScreenCTM());
@@ -604,15 +834,26 @@
 
     svg.addEventListener('wheel', e => {
       e.preventDefault();
+      const f = e.deltaY > 0 ? 1.15 : 1 / 1.15;
+      if (in3d) { const r = svg.getBoundingClientRect(); zoom3d(f, e.clientX - r.left, e.clientY - r.top); return; }
       const p = svgPoint(e);
-      view.zoomAt(e.deltaY > 0 ? 1.15 : 1 / 1.15, p.x, p.y);
+      view.zoomAt(f, p.x, p.y);
     }, { passive: false });
 
     let drag = null;
     svg.addEventListener('pointerdown', e => {
+      // In 3D the middle button (or Shift + left) turns and tilts the camera.
+      if (in3d && (e.button === 1 || (e.button === 0 && e.shiftKey))) {
+        e.preventDefault();
+        const s = v3.getView();
+        drag = { type: 'turn', sx: e.clientX, sy: e.clientY, yaw0: s.yaw, tilt0: s.tilt, moved: false };
+        svg.setPointerCapture(e.pointerId);
+        return;
+      }
       if (e.button !== 0) return;
       api.closePop();
       const p = svgPoint(e);
+      const uv = pointUV(e);
       const heroEl = e.target.closest('.hero');
       const frontEl = e.target.closest('.front');
       const mkEl = e.target.closest('.mk');
@@ -622,12 +863,29 @@
       else if (heroEl) drag = { type: 'hero', i: Number(heroEl.dataset.hero), start: p, moved: false };
       else if (frontEl) drag = { type: 'front', lane: frontEl.dataset.front, start: p, moved: false };
       else if (mkEl) drag = { type: 'marker', id: mkEl.dataset.id, start: p, moved: false, god: api.isGod() };
-      else if (api.isDraw()) drag = { type: 'draw', pts: [toUV(p.x, p.y)], start: p, moved: false, path: el('path', { fill: 'none', stroke: api.drawColor(), 'stroke-width': 3, 'stroke-linecap': 'round' }, L.draw) };
+      else if (api.isDraw()) drag = { type: 'draw', pts: [uv], start: p, moved: false, path: el('path', { fill: 'none', stroke: api.drawColor(), 'stroke-width': 3, 'stroke-linecap': 'round' }, L.draw) };
+      else if (in3d) { drag = { type: 'pan3', grab: uv, sx: e.clientX, sy: e.clientY, moved: false }; svg.classList.add('panning'); }
       else { drag = { type: 'pan', start: p, sx: e.clientX, sy: e.clientY, vb0: { ...vb }, moved: false }; svg.classList.add('panning'); }
       svg.setPointerCapture(e.pointerId);
     });
     svg.addEventListener('pointermove', e => {
       if (!drag) return;
+      if (drag.type === 'turn') {
+        const dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;
+        if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
+        manualTilt = true;
+        yawOff = drag.yaw0 - dx * 0.35 - (flip ? 180 : 0);
+        v3.setView({ yaw: drag.yaw0 - dx * 0.35, tilt: Math.max(0, Math.min(72, drag.tilt0 + dy * 0.3)) });
+        return;
+      }
+      if (drag.type === 'pan3') {
+        if (Math.abs(e.clientX - drag.sx) + Math.abs(e.clientY - drag.sy) > 3) drag.moved = true;
+        const r = svg.getBoundingClientRect();
+        const now = v3.unproject(e.clientX - r.left, e.clientY - r.top);
+        const s = v3.getView();
+        v3.setView({ u: s.u + drag.grab[0] * 1000 - now[0], v: s.v + drag.grab[1] * 1000 - now[1] });
+        return;
+      }
       const p = svgPoint(e);
       if (drag.type === 'pan') {
         const rect = svg.getBoundingClientRect();
@@ -638,21 +896,21 @@
         applyVB();
         return;
       }
-      if (Math.hypot(p.x - drag.start.x, p.y - drag.start.y) > 3 * (vb.w / 1000)) drag.moved = true;
+      if (Math.hypot(p.x - drag.start.x, p.y - drag.start.y) > (in3d ? 3 : 3 * (vb.w / 1000))) drag.moved = true;
       if (!drag.moved) return;
-      const [u, v] = toUV(p.x, p.y);
+      const [u, v] = pointUV(e);
       if (drag.type === 'rtpt') api.routePointMove(drag.i, u, v, false);
       else if (drag.type === 'hero') api.moveHero(drag.i, u, v);
       else if (drag.type === 'front') api.moveFront(drag.lane, view.projectToLane(drag.lane, u, v).s);
       else if (drag.type === 'marker' && drag.god) {
         const r = markerEls.get(drag.id);
-        if (r) { r.m.u = u; r.m.v = v; r.g.setAttribute('transform', `translate(${X(u).toFixed(1)},${Y(v).toFixed(1)}) scale(${iconK.toFixed(3)})`); }
+        if (r) { r.m.u = u; r.m.v = v; place(r.g, u, v, mh(r.m), ik()); }
       } else if (drag.type === 'marker' && api.markerDragMove) {
         // Outside god mode a marker can be dragged off the map onto a side panel to pin its details there.
         api.markerDragMove(drag.id, e.clientX, e.clientY);
       } else if (drag.type === 'draw') {
         drag.pts.push([u, v]);
-        drag.path.setAttribute('d', 'M' + drag.pts.map(q => X(q[0]).toFixed(1) + ',' + Y(q[1]).toFixed(1)).join('L'));
+        drag.path.setAttribute('d', line(drag.pts));
       }
     });
     svg.addEventListener('pointerup', e => {
@@ -660,8 +918,8 @@
       const d = drag;
       drag = null;
       svg.classList.remove('panning');
-      const p = svgPoint(e);
-      const [u, v] = toUV(p.x, p.y);
+      if (d.type === 'turn') return;
+      const [u, v] = pointUV(e);
       if (d.type === 'rtpt') { if (d.moved) api.routePointMove(d.i, u, v, true); }
       else if (d.type === 'rtadd') api.routePointInsert(d.i, u, v);
       else if (d.type === 'hero') { if (!d.moved) api.heroClick(d.i, e); else api.heroDropped(d.i); }
@@ -671,7 +929,7 @@
         else api.markerClick(d.id, e);
       } else if (d.type === 'front') { if (d.moved) api.frontDropped(d.lane); }
       else if (d.type === 'draw') { if (d.pts.length > 1) api.drawDone(d.pts); else d.path.remove(); }
-      else if (d.type === 'pan' && !d.moved) api.backgroundClick(u, v, e);
+      else if ((d.type === 'pan' || d.type === 'pan3') && !d.moved) api.backgroundClick(u, v, e);
     });
     svg.addEventListener('dblclick', e => {
       const heroEl = e.target.closest('.hero');
@@ -679,8 +937,7 @@
     });
     svg.addEventListener('contextmenu', e => {
       e.preventDefault();
-      const p = svgPoint(e);
-      const [u, v] = toUV(p.x, p.y);
+      const [u, v] = pointUV(e);
       const rtH = e.target.closest('.rt-h');
       if (rtH) { api.routePointMenu(Number(rtH.dataset.i), e); return; }
       const heroEl = e.target.closest('.hero');
@@ -688,7 +945,11 @@
       api.contextMenu(u, v, e);
     });
 
-    view.setFlip = function (f) { flip = f; view.rebuild(); };
+    view.setFlip = function (f) {
+      flip = f;
+      if (in3d) { v3.setView({ yaw: (flip ? 180 : 0) + yawOff }); }
+      view.rebuild();
+    };
     view.setIconSet = function (name) { useIconSet(name); buildMarkers(); api.redrawScaled(); };
     view.isFlipped = () => flip;
     view.rebuild = function () { buildStatic(); buildMarkers(); api.redrawScaled(); };
