@@ -192,8 +192,8 @@
     if (style !== 'off') A.play(S.settings.oneSound ? 'attention' : firstKind);
     const soonest = Math.min(...items.map(i => i.at));
     const secs = Math.max(1, Math.round(soonest - S.match.t));
-    if (style === 'short') setTimeout(() => A.say(joinAnd([...new Set(items.map(i => i.short || i.label))])), 450);
-    if (style === 'full') setTimeout(() => A.say(joinAnd([...new Set(items.map(i => i.voice))]) + ' in ' + secs), 450);
+    if (style === 'short') setTimeout(() => A.say(HB_VOICE.alertShort([...new Set(items.map(i => i.short || i.label))])), 450);
+    if (style === 'full') setTimeout(() => A.say(HB_VOICE.alertFull([...new Set(items.map(i => i.voice))], secs)), 450);
     for (const [at, list] of byTime) {
       toast(joinAnd([...new Set(list.map(i => i.label))]), 'in ' + Math.max(1, Math.round(at - S.match.t)) + ' s, at ' + E.fmt(at));
     }
@@ -1385,7 +1385,10 @@
         </select></label>
         <label class="chk"><input id="sOne" type="checkbox" ${s.oneSound ? 'checked' : ''}> Same cue for every alert (off: each objective has its own sound)</label>
         <label class="chk"><input id="sResp" type="checkbox" ${s.alerts.respawns ? 'checked' : ''}> Alert for camps and Mid-Boss you marked as cleared</label>
-        <label>Voice (for the word or sentence styles)<select id="sVoiceName"><option value="">Most natural voice installed${A.pickVoice() ? ' (' + esc(A.pickVoice().name) + ')' : ''}</option>${voices.map(v => `<option ${v.name === s.voiceName ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select></label>
+        <label>Voice (for the word or sentence styles)<span class="voicepick"><select id="sVoiceName">
+          <optgroup label="Natural voices (recorded)">${HB_VOICE.PACKS.map(p => `<option value="pack:${p.id}" ${(s.voiceName || 'pack:heart') === 'pack:' + p.id ? 'selected' : ''}>${esc(p.name)}: ${esc(p.desc)}</option>`).join('')}</optgroup>
+          <optgroup label="This computer's voices">${voices.map(v => `<option ${v.name === s.voiceName ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</optgroup>
+        </select><button class="btn" id="sVoiceTry" type="button">Listen</button></span></label>
         <label>Voice speed<input id="sRate" type="range" min="0.7" max="1.4" step="0.05" value="${s.voiceRate}"></label>
         <label class="chk"><input id="sFloat" type="checkbox" ${s.autoFloat ? 'checked' : ''}> Open the floating Next Up window when I click Start</label>
         <label class="chk"><input id="sAwake" type="checkbox" ${s.keepAwake ? 'checked' : ''}> Keep alerts on time while the game is in front (plays an inaudible tone)</label>
@@ -1411,7 +1414,8 @@
     d.querySelector('#sVol').oninput = e => set('volume', Number(e.target.value));
     d.querySelector('#sStyle').onchange = e => { set('alertStyle', e.target.value); A.unlock(); previewAlert(); };
     d.querySelector('#sOne').onchange = e => { set('oneSound', e.target.checked); A.unlock(); previewAlert(); };
-    d.querySelector('#sVoiceName').onchange = e => set('voiceName', e.target.value);
+    d.querySelector('#sVoiceName').onchange = e => { set('voiceName', e.target.value); hearVoice(); };
+    d.querySelector('#sVoiceTry').onclick = hearVoice;
     d.querySelector('#sRate').onchange = e => set('voiceRate', Number(e.target.value));
     d.querySelector('#sAwake').onchange = e => set('keepAwake', e.target.checked);
     d.querySelector('#sFloat').onchange = e => set('autoFloat', e.target.checked);
@@ -1436,17 +1440,25 @@
     d.querySelectorAll('[data-built]').forEach(b => b.onclick = async () => { await A.clearCustom(b.dataset.built); openSettings(); });
   }
   // Play what an alert sounds like with the current settings (used when the style changes).
+  // Hear the chosen voice say a typical line (loads a recorded voice first if needed).
+  function hearVoice() {
+    A.unlock();
+    const line = HB_VOICE.alertFull(['Mid-Boss', 'Bridge buffs'], S.settings.lead);
+    const id = A.packId();
+    if (id) A.loadPack(id, () => A.say(line, true)); else A.say(line, true);
+  }
   function previewAlert() {
     const st = S.settings.alertStyle;
     if (st === 'off') return;
     A.play(S.settings.oneSound ? 'attention' : 'urn_spawn');
-    if (st === 'short') setTimeout(() => A.say('Urn'), 450);
-    if (st === 'full') setTimeout(() => A.say('Soul Urn on York side in ' + S.settings.lead), 450);
+    if (st === 'short') setTimeout(() => A.say(HB_VOICE.alertShort(['Urn York'])), 450);
+    if (st === 'full') setTimeout(() => A.say(HB_VOICE.alertFull(['Soul Urn on York side'], S.settings.lead)), 450);
   }
   function applyAudioSettings() {
     A.setVolume(S.settings.volume);
     A.voice.on = S.settings.alertStyle === 'short' || S.settings.alertStyle === 'full';
     A.voice.name = S.settings.voiceName;
+    if (A.voice.on && A.packId()) A.loadPack(A.packId());          // the recorded voice, ready before the first alert
     A.voice.rate = S.settings.voiceRate;
   }
   const LAYER_KINDS = ['guardian', 'walker', 'base_guardian', 'shrine', 'patron', 'midboss', 'camp_small', 'camp_medium', 'camp_large', 'sinners', 'urn_spawn', 'powerup', 'rift', 'snack', 'heavy_crate', 'crate', 'buff_box', 'vent', 'shop', 'teleporter', 'rope', 'bell', 'spawn'];
@@ -1815,11 +1827,6 @@
   const HK = { on: false, keys: HK_DEFAULT };
   const prettyCombo = c => c.split('+').map(p => ({ ctrl: 'Ctrl', alt: 'Alt', shift: 'Shift', win: 'Win', comma: ',', period: '.', space: 'Space' }[p] || p.toUpperCase())).join('+');
   function myTeam() { return view.isFlipped() ? 'sapphire' : 'amber'; }
-  function spokenTime(s) {
-    s = Math.max(0, Math.round(s));
-    const m = Math.floor(s / 60), r = s % 60;
-    return (m ? m + (m === 1 ? ' minute' : ' minutes') : '') + (m && r ? ' ' : '') + (r || !m ? r + ' seconds' : '');
-  }
   // Hotkey feedback: a tick in sound-only and silent modes, a word in the voice modes.
   function confirmKey(words) {
     const st = S.settings.alertStyle;
@@ -1849,7 +1856,7 @@
       case 'forward_1s': seek(t + 1); A.play('waves'); break;
       case 'say_next': {
         const next = S.match.upcoming(t, 3600).filter(i => S.match.alertOn(i, enabledMap()))[0];
-        A.say(next ? next.voice + (next.kind === 'rift' ? ', random time' : ' in ' + spokenTime(next.at - t)) : 'Nothing coming up', true);
+        A.say(HB_VOICE.nextParts(next && next.voice, next ? next.at - t : 0, next && next.kind === 'rift'), true);
         break;
       }
       case 'midboss_us':

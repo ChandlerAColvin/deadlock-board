@@ -141,9 +141,73 @@
     (synth[kind] || synth.events)(ctx.currentTime + 0.02);
   };
 
-  // Speak one short line. Anything still waiting to be said is dropped, so lines never pile up.
-  A.say = function (text, force) {
-    if ((!A.voice.on && !force) || !('speechSynthesis' in window) || !text) return;
+  // ---- natural voices: recorded pieces (voices/<id>.js, made by tools/make_voices.py with Kokoro) ----
+  // A.voice.name 'pack:<id>' (or nothing chosen) plays the pieces of a line back to back. A line with a piece that
+  // isn't recorded is said by the computer's own voice instead, so nothing ever goes silent.
+  const DEFAULT_PACK = 'heart';
+  const packs = {};                    // id -> { clips: key -> base64 MP3, buf: key -> AudioBuffer }
+  const loading = {};
+  A.packId = () => (!A.voice.name ? DEFAULT_PACK : /^pack:/.test(A.voice.name) ? A.voice.name.slice(5) : null);
+  A.loadPack = function (id, cb) {
+    if (!id) { cb && cb(false); return; }
+    const have = window.DLB_VOICES && window.DLB_VOICES[id];
+    if (have && !packs[id]) packs[id] = { clips: have.clips, buf: {} };
+    if (packs[id]) { cb && cb(true); return; }
+    if (loading[id]) { loading[id].push(cb); return; }
+    loading[id] = [cb];
+    const s = document.createElement('script');
+    const done = ok => { const l = loading[id] || []; delete loading[id]; l.forEach(f => f && f(ok)); };
+    s.src = 'voices/' + encodeURIComponent(id) + '.js';
+    s.onload = () => { const d = window.DLB_VOICES && window.DLB_VOICES[id]; if (d) packs[id] = { clips: d.clips, buf: {} }; done(!!d); };
+    s.onerror = () => done(false);
+    document.head.appendChild(s);
+  };
+  async function clip(p, k) {
+    if (p.buf[k]) return p.buf[k];
+    const bin = atob(p.clips[k]);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    p.buf[k] = await ctx.decodeAudioData(bytes.buffer);
+    return p.buf[k];
+  }
+  let sayToken = 0, saying = [];
+  function stopSaying() { for (const n of saying) { try { n.stop(); } catch (e) { /* already done */ } } saying = []; }
+  async function playPieces(p, keys) {
+    const tok = ++sayToken;
+    stopSaying();
+    if ('speechSynthesis' in window) speechSynthesis.cancel();
+    const bufs = await Promise.all(keys.map(k => clip(p, k)));
+    if (tok !== sayToken) return;                       // a newer line came in meanwhile
+    const g = ctx.createGain();
+    g.gain.value = A.voice.volume;
+    g.connect(master);
+    let t = ctx.currentTime + 0.03;
+    bufs.forEach((b, i) => {
+      const src = ctx.createBufferSource();
+      src.buffer = b;
+      src.connect(g);
+      src.start(t);
+      saying.push(src);
+      t += b.duration + (/^(and|in) /.test(keys[i + 1] || '') ? 0.04 : 0.1);   // a short breath between pieces
+    });
+  }
+
+  // Speak one short line, given as pieces (see app/voice.js) or as plain text. Anything still being said is dropped,
+  // so lines never pile up.
+  A.say = function (what, force) {
+    if ((!A.voice.on && !force) || !what) return;
+    const parts = Array.isArray(what) ? what : [String(what)];
+    const V = window.HB_VOICE;
+    const id = A.packId();
+    const p = id && packs[id];
+    if (p && ctx && V && parts.every(x => p.clips[V.key(x)])) { playPieces(p, parts.map(V.key)); return; }
+    if (id && !p) A.loadPack(id);
+    speakText(V ? V.text(parts) : parts.join(' '));
+  };
+  function speakText(text) {
+    if (!('speechSynthesis' in window) || !text) return;
+    ++sayToken;
+    stopSaying();
     speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(text);
     u.rate = A.voice.rate;
@@ -152,7 +216,7 @@
     const v = A.pickVoice();
     if (v) u.voice = v;
     speechSynthesis.speak(u);
-  };
+  }
 
   A.voices = function () {
     return 'speechSynthesis' in window ? speechSynthesis.getVoices().filter(v => /^en/i.test(v.lang)) : [];
@@ -160,7 +224,7 @@
   // The chosen voice, or the most natural-sounding English voice installed (Windows' "Natural" voices first).
   A.pickVoice = function () {
     const list = A.voices();
-    if (A.voice.name) { const v = list.find(x => x.name === A.voice.name); if (v) return v; }
+    if (A.voice.name && !/^pack:/.test(A.voice.name)) { const v = list.find(x => x.name === A.voice.name); if (v) return v; }
     const prefs = [/natural/i, /online/i, /aria|jenny|guy|sonia|libby/i, /google us english/i, /zira/i];
     for (const re of prefs) { const v = list.find(x => re.test(x.name) && /en-(US|GB)/i.test(x.lang)); if (v) return v; }
     return list[0] || null;

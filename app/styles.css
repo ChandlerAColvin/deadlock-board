@@ -405,3 +405,5 @@ body.scn-play .toasts { left: auto; right: 12px; top: auto; bottom: 62px; }
 .citychip[hidden] { display: none; }
 .citychip i { position: absolute; left: 0; bottom: 0; height: 3px; width: var(--p); background: #6fdcff; transition: width .4s; }
 .citychip button { min-height: 28px; border-radius: 8px; border: 1px solid var(--ln); background: var(--pn2); font-weight: 700; padding: 0 10px; }
+.voicepick { display: flex; gap: 6px; align-items: center; }
+.voicepick select { flex: 1; min-width: 0; }
